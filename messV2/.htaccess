@@ -1,0 +1,43 @@
+# ============================================================================
+# মেসের হিসাব V2 — Root Security & Clean Routing (.htaccess)
+# Compatible with Apache 2.2 / 2.4 on shared PHP hosting (thsite.top)
+# ============================================================================
+
+Options -Indexes
+DirectoryIndex index.html index.php
+
+<IfModule mod_rewrite.c>
+  RewriteEngine On
+
+  # Block direct web access to sensitive config, SQL, backup, and internal directories
+  RewriteRule ^db_config\.php$ - [F,L]
+  RewriteRule ^schema\.sql$ - [F,L]
+  RewriteRule ^MesserHisab_Backup\.json$ - [F,L]
+  RewriteRule ^README\.md$ - [F,L]
+  RewriteRule ^(includes|data)(/.*)?$ - [F,L]
+  RewriteRule ^\. - [F,L]
+</IfModule>
+
+<FilesMatch "^(db_config\.php|schema\.sql|MesserHisab_Backup\.json|README\.md)$">
+  <IfModule mod_authz_core.c>
+    Require all denied
+  </IfModule>
+  <IfModule !mod_authz_core.c>
+    Order allow,deny
+    Deny from all
+  </IfModule>
+</FilesMatch>
+
+# Prevent browser/proxy caching of dynamic API and cache-version responses
+<IfModule mod_headers.c>
+  <FilesMatch "\.(php)$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+    Header set Pragma "no-cache"
+  </FilesMatch>
+  <FilesMatch "^cache-version\.json$">
+    Header set Cache-Control "no-store, no-cache, must-revalidate, max-age=0"
+    Header set Pragma "no-cache"
+  </FilesMatch>
+  Header always set X-Content-Type-Options "nosniff"
+  Header always set Referrer-Policy "strict-origin-when-cross-origin"
+</IfModule>

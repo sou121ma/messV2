@@ -1,0 +1,6 @@
+{
+  "name": "মেসের হিসাব V2 — PHP + MySQL Mess Accounting Suite",
+  "description": "Production-ready PHP + MySQL web application (Public Read-Only View + Full Admin Panel + Android V2.2 Backup Sync) with live interactive preview and downloadable deployment package.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
