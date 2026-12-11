@@ -287,6 +287,28 @@ function ensureDatabaseSchema(PDO $pdo): void
         $insCfg->execute([':k' => 'data_version', ':v' => (string) $now, ':t' => $now]);
     }
 
+    // One-time auto-import of bundled data/MesserHisab_Backup.json on fresh empty database
+    $seedStmt = $pdo->prepare('SELECT `config_value` FROM `admin_config` WHERE `config_key` = :k');
+    $seedStmt->execute([':k' => 'initial_backup_seeded']);
+    if ($seedStmt->fetchColumn() === false) {
+        $memberCount = (int) $pdo->query('SELECT COUNT(*) FROM `team_members`')->fetchColumn();
+        $periodCount = (int) $pdo->query('SELECT COUNT(*) FROM `meal_periods`')->fetchColumn();
+        if ($memberCount === 0 && $periodCount === 0 && is_file(MESS_BACKUP_FILE) && is_readable(MESS_BACKUP_FILE)) {
+            $rawSeed = @file_get_contents(MESS_BACKUP_FILE);
+            if (is_string($rawSeed) && trim($rawSeed) !== '') {
+                if (strncmp($rawSeed, "\xEF\xBB\xBF", 3) === 0) {
+                    $rawSeed = substr($rawSeed, 3);
+                }
+                $decodedSeed = json_decode($rawSeed, true);
+                require_once __DIR__ . '/backup_sync.php';
+                if (is_array($decodedSeed) && validateMesserHisabBackup($decodedSeed) === null) {
+                    syncBackupToDatabase($pdo, $decodedSeed);
+                }
+            }
+        }
+        setAdminConfigValue($pdo, 'initial_backup_seeded', '1');
+    }
+
     $checked = true;
 }
 

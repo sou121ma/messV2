@@ -4,9 +4,9 @@ Production-ready PHP (7.4 / 8.x) + MySQL / MariaDB web application replicating *
 
 ## 1. Uploading to Shared PHP Hosting (`thsite.top`)
 
-1. Extract `messV2.zip` (or upload its contents) into your hosting `htdocs/messV2/` (or `public_html/messV2/`) directory.
-2. Verify that `.htaccess`, `includes/.htaccess`, `data/.htaccess`, and `admin/.htaccess` are uploaded.
-3. Ensure `data/` and the root `messV2/` folder have writable permissions (`755`).
+1. Open your hosting File Manager and go to your `/messV2/` folder (e.g., `htdocs/messV2/` or `public_html/messV2/`).
+2. Upload `messV2.zip` directly inside `/messV2/` and click **Extract** (all files including `index.html`, `db_config.php`, `.htaccess`, `admin/`, `api/`, `includes/`, and `data/` will extract directly into `/messV2/`).
+3. Ensure `data/` and the `/messV2/` folder have writable permissions (`755`).
 
 ## 2. Configure MySQL in `db_config.php`
 

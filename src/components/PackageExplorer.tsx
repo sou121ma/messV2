@@ -82,23 +82,22 @@ export const PackageExplorer: React.FC = () => {
       {/* 3-Step Hosting Checklist */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">01. Upload &amp; Extract</div>
+          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">01. Upload &amp; Extract in /messV2</div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Upload <code className="font-mono">messV2.zip</code> to your <code className="font-mono">htdocs/</code> folder on{' '}
-            <code className="font-mono">thsite.top</code> and extract so <code className="font-mono">/messV2</code> is live.
+            Upload <code className="font-mono">messV2.zip</code> directly inside your <code className="font-mono">htdocs/messV2/</code> folder on{' '}
+            <code className="font-mono">thsite.top</code> and click Extract (files sit at the zip root).
           </p>
         </div>
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">02. Edit db_config.php</div>
+          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">02. Save db_config.php</div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Enter your 5 MySQL variables (<code className="font-mono">$db_name, $db_host, $db_port, $db_username, $db_password</code>). All InnoDB tables auto-create.
+            Enter your 5 MySQL variables in <code className="font-mono">db_config.php</code> and save. All InnoDB tables auto-create and your initial backup auto-imports on first visit.
           </p>
         </div>
         <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-4">
-          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">03. Sign In &amp; Sync JSON</div>
+          <div className="text-xs font-bold text-blue-600 dark:text-blue-400 mb-1">03. Live Immediately</div>
           <p className="text-xs text-slate-600 dark:text-slate-400 leading-relaxed">
-            Open <code className="font-mono">/messV2/admin</code> (default <code className="font-mono">admin</code> /{' '}
-            <code className="font-mono">Messer@2026</code>), change password, and upload your Android backup JSON.
+            Public View runs at <code className="font-mono">/messV2</code> and Admin Panel at <code className="font-mono">/messV2/admin</code> (default <code className="font-mono">admin</code> / <code className="font-mono">Messer@2026</code>).
           </p>
         </div>
       </div>
