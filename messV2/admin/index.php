@@ -147,6 +147,7 @@ $adminUser = getLoggedInAdminUsername() ?? '';
               <div class="btn-row">
                 <button type="button" class="btn btn-primary btn-sm" id="quickAddExpenseBtn">+ বাজার যোগ</button>
                 <button type="button" class="btn btn-outline btn-sm" id="quickAddMealBtn">+ মিল যোগ</button>
+                <button type="button" class="btn btn-outline btn-sm" id="quickAddAdvanceBtn">+ অগ্রিম জমা</button>
               </div>
             </div>
             <div class="table-wrap">
@@ -222,7 +223,10 @@ $adminUser = getLoggedInAdminUsername() ?? '';
                 <h2 class="panel-title">সদস্য তালিকা (Team Members)</h2>
                 <p class="panel-sub">নতুন সদস্য যোগ, নির্বাচিত Period-এর Initial Balance ও Active/Inactive পরিবর্তন করুন</p>
               </div>
-              <button type="button" class="btn btn-primary" id="openNewMemberModalBtn">+ নতুন সদস্য</button>
+              <div class="btn-row">
+                <button type="button" class="btn btn-outline" id="openAdvanceDepositModalBtn">+ অগ্রিম জমা</button>
+                <button type="button" class="btn btn-primary" id="openNewMemberModalBtn">+ নতুন সদস্য</button>
+              </div>
             </div>
             <div class="table-wrap">
               <table class="data-table">
@@ -424,7 +428,7 @@ $adminUser = getLoggedInAdminUsername() ?? '';
     </div>
   </div>
 
-  <script src="admin.js?v=2.1.0" defer></script>
+  <script src="admin.js?v=2.2.0" defer></script>
 <?php endif; ?>
 </body>
 </html>

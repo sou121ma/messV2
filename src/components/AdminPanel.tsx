@@ -95,6 +95,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     memberIds: [],
   });
   const [memberModal, setMemberModal] = useState<{ open: boolean; editing: TeamMember | null }>({ open: false, editing: null });
+  const [advanceModal, setAdvanceModal] = useState<boolean>(false);
   const [periodModal, setPeriodModal] = useState<{ open: boolean; editing: MealPeriod | null }>({ open: false, editing: null });
 
   // Form states for modals
@@ -104,7 +105,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     mealSession: 'DINNER',
     memberIds: [],
   });
-  const [memberForm, setMemberForm] = useState({ name: '', initialBalance: '0', isActive: true });
+  const [memberForm, setMemberForm] = useState({ name: '', initialBalance: '0', isActive: true, adjustMessOwner: true });
+  const [advanceForm, setAdvanceForm] = useState({ memberId: '', amount: '', deductFromOwner: true });
   const [periodForm, setPeriodForm] = useState({ periodName: '', startDate: epochMsToDateInput(), endDate: epochMsToDateInput(), setActive: true });
 
   // Settings form states
@@ -198,8 +200,27 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       name: editing?.name || '',
       initialBalance: editing ? String(periodBal) : '0',
       isActive: editing ? editing.isActive : true,
+      adjustMessOwner: true,
     });
     setMemberModal({ open: true, editing });
+  };
+
+  const openAdvanceDepositModal = (preselectMemberId?: number) => {
+    if (!effectivePeriodId || data.teamMembers.length === 0) {
+      notify('error', 'প্রথমে একটি Period এবং কমপক্ষে একজন সদস্য তৈরি করুন।');
+      return;
+    }
+    const ownerId = data.messOwner.memberId;
+    const defaultMember =
+      (preselectMemberId ? data.teamMembers.find((m) => m.id === preselectMemberId) : null) ||
+      data.teamMembers.find((m) => m.id !== ownerId) ||
+      data.teamMembers[0];
+    setAdvanceForm({
+      memberId: String(defaultMember?.id ?? ''),
+      amount: '',
+      deductFromOwner: true,
+    });
+    setAdvanceModal(true);
   };
 
   const openPeriodEditor = (editing: MealPeriod | null = null) => {
@@ -301,12 +322,15 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
     e.preventDefault();
     if (!memberForm.name.trim()) return;
     const trimmedName = memberForm.name.trim();
-    const bal = Number(memberForm.initialBalance) || 0;
+    const bal = Math.round((Number(memberForm.initialBalance) || 0) * 100) / 100;
+    let ownerNote = '';
+
     onUpdateData((prev) => {
       const targetPeriodId = effectivePeriodId ?? prev.appSettings.lastSelectedPeriodId;
       const upsertPeriodBal = (
         list: MesserHisabData['periodMemberBalances'],
-        memberId: number
+        memberId: number,
+        amount: number
       ): MesserHisabData['periodMemberBalances'] => {
         if (targetPeriodId === null) return list;
         const existingIdx = list.findIndex(
@@ -314,7 +338,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
         );
         if (existingIdx >= 0) {
           return list.map((pb, idx) =>
-            idx === existingIdx ? { ...pb, initialBalance: bal, updatedAt: Date.now() } : pb
+            idx === existingIdx ? { ...pb, initialBalance: amount, updatedAt: Date.now() } : pb
           );
         }
         return [
@@ -323,14 +347,37 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             id: nextId(list),
             periodId: targetPeriodId,
             memberId,
-            initialBalance: bal,
+            initialBalance: amount,
             updatedAt: Date.now(),
           },
         ];
       };
 
+      const applyOwnerDelta = (
+        list: MesserHisabData['periodMemberBalances'],
+        memberId: number,
+        delta: number
+      ): MesserHisabData['periodMemberBalances'] => {
+        const ownerId = prev.messOwner.memberId;
+        if (!memberForm.adjustMessOwner || targetPeriodId === null || !ownerId || ownerId === memberId || Math.abs(delta) < 0.005) {
+          return list;
+        }
+        const ownerObj = prev.teamMembers.find((m) => m.id === ownerId);
+        if (!ownerObj) return list;
+        const tempData: MesserHisabData = { ...prev, periodMemberBalances: list };
+        const ownerCur = getPeriodInitialBalance(tempData, targetPeriodId, ownerObj);
+        const ownerNew = Math.round((ownerCur - delta) * 100) / 100;
+        ownerNote = ` (মেস মালিক ${ownerObj.name}-এর Initial জমা: ${formatRupee(ownerNew, sym)})`;
+        return upsertPeriodBal(list, ownerId, ownerNew);
+      };
+
       if (memberModal.editing) {
         const editingId = memberModal.editing.id;
+        const prevBal = getPeriodInitialBalance(prev, targetPeriodId, memberModal.editing);
+        const delta = Math.round((bal - prevBal) * 100) / 100;
+        let nextBalances = upsertPeriodBal(prev.periodMemberBalances, editingId, bal);
+        nextBalances = applyOwnerDelta(nextBalances, editingId, delta);
+
         return {
           ...prev,
           exportedAt: Date.now(),
@@ -345,7 +392,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 }
               : m
           ),
-          periodMemberBalances: upsertPeriodBal(prev.periodMemberBalances, editingId),
+          periodMemberBalances: nextBalances,
           messOwner:
             prev.messOwner.memberId === editingId
               ? { ...prev.messOwner, memberName: trimmedName }
@@ -354,6 +401,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       }
 
       const newMemberId = nextId(prev.teamMembers);
+      let nextBalances = upsertPeriodBal(prev.periodMemberBalances, newMemberId, bal);
+      nextBalances = applyOwnerDelta(nextBalances, newMemberId, bal);
+
       return {
         ...prev,
         exportedAt: Date.now(),
@@ -367,16 +417,73 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
             isActive: memberForm.isActive,
           },
         ],
-        periodMemberBalances: upsertPeriodBal(prev.periodMemberBalances, newMemberId),
+        periodMemberBalances: nextBalances,
       };
     });
     setMemberModal({ open: false, editing: null });
     notify(
       'success',
-      memberModal.editing
+      (memberModal.editing
         ? `${activePeriodName}-এর জন্য সদস্যের তথ্য আপডেট হয়েছে।`
-        : 'নতুন সদস্য যোগ করা হয়েছে।'
+        : 'নতুন সদস্য যোগ করা হয়েছে।') + ownerNote
     );
+  };
+
+  const handleSaveAdvanceDeposit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const mid = Number(advanceForm.memberId);
+    const amt = Math.round((Number(advanceForm.amount) || 0) * 100) / 100;
+    if (!effectivePeriodId || !mid || amt <= 0) {
+      notify('error', 'সঠিক সদস্য এবং ০-এর বেশি অগ্রিম টাকার পরিমাণ দিন।');
+      return;
+    }
+
+    const memberObj = data.teamMembers.find((m) => m.id === mid);
+    if (!memberObj) return;
+
+    const ownerId = data.messOwner.memberId;
+    const ownerObj = ownerId ? data.teamMembers.find((m) => m.id === ownerId) || null : null;
+    const willDeductOwner = Boolean(advanceForm.deductFromOwner && ownerObj && ownerObj.id !== mid);
+
+    const memberCur = getPeriodInitialBalance(data, effectivePeriodId, memberObj);
+    const memberNew = Math.round((memberCur + amt) * 100) / 100;
+    const ownerCur = ownerObj ? getPeriodInitialBalance(data, effectivePeriodId, ownerObj) : 0;
+    const ownerNew = Math.round((ownerCur - amt) * 100) / 100;
+
+    onUpdateData((prev) => {
+      const upsertBal = (
+        list: MesserHisabData['periodMemberBalances'],
+        targetMemberId: number,
+        amount: number
+      ): MesserHisabData['periodMemberBalances'] => {
+        const idx = list.findIndex((pb) => pb.periodId === effectivePeriodId && pb.memberId === targetMemberId);
+        if (idx >= 0) {
+          return list.map((pb, i) => (i === idx ? { ...pb, initialBalance: amount, updatedAt: Date.now() } : pb));
+        }
+        return [
+          ...list,
+          { id: nextId(list), periodId: effectivePeriodId, memberId: targetMemberId, initialBalance: amount, updatedAt: Date.now() },
+        ];
+      };
+
+      let nextBalances = upsertBal(prev.periodMemberBalances, mid, memberNew);
+      if (willDeductOwner && ownerObj) {
+        nextBalances = upsertBal(nextBalances, ownerObj.id, ownerNew);
+      }
+
+      return {
+        ...prev,
+        exportedAt: Date.now(),
+        periodMemberBalances: nextBalances,
+      };
+    });
+
+    setAdvanceModal(false);
+    let msg = `${memberObj.name}-এর অগ্রিম জমা +${formatRupee(amt, sym)} যুক্ত হয়েছে (নতুন Initial: ${formatRupee(memberNew, sym)})।`;
+    if (willDeductOwner && ownerObj) {
+      msg += ` মেস মালিক ${ownerObj.name}-এর Initial জমা হয়েছে ${formatRupee(ownerNew, sym)}।`;
+    }
+    notify('success', msg);
   };
 
   const handleDeleteMember = (member: TeamMember) => {
@@ -621,7 +728,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 ))}
               </select>
             </div>
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
                 onClick={() => openExpenseEditor(null)}
@@ -637,6 +744,14 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               >
                 <Plus className="w-3.5 h-3.5" />
                 <span>মিল যোগ</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => openAdvanceDepositModal()}
+                className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1 whitespace-nowrap"
+              >
+                <Plus className="w-3.5 h-3.5" />
+                <span>অগ্রিম জমা</span>
               </button>
             </div>
           </div>
@@ -920,14 +1035,24 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     Initial Balance প্রতিটি Period অনুযায়ী পৃথকভাবে সংরক্ষিত হয় ({activePeriodName})
                   </p>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => openMemberEditor(null)}
-                  className="px-3.5 py-2 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-xs font-semibold flex items-center gap-1.5"
-                >
-                  <Plus className="w-3.5 h-3.5" />
-                  <span>নতুন সদস্য</span>
-                </button>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => openAdvanceDepositModal()}
+                    className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>অগ্রিম জমা</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openMemberEditor(null)}
+                    className="px-3.5 py-2 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-xs font-semibold flex items-center gap-1.5"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>নতুন সদস্য</span>
+                  </button>
+                </div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-sm">
@@ -957,6 +1082,13 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </span>
                         </td>
                         <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
+                          <button
+                            type="button"
+                            onClick={() => openAdvanceDepositModal(m.id)}
+                            className="px-2.5 py-1 rounded border border-emerald-200 dark:border-emerald-900/60 text-emerald-700 dark:text-emerald-400 text-xs font-semibold"
+                          >
+                            + জমা
+                          </button>
                           <button
                             type="button"
                             onClick={() =>
@@ -1543,37 +1675,153 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       )}
 
       {/* Member Modal */}
-      {memberModal.open && (
-        <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4" onClick={() => setMemberModal({ open: false, editing: null })}>
-          <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
-            <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
-              <h3 className="text-base font-bold">{memberModal.editing ? 'সদস্য এডিট করুন' : 'নতুন সদস্য যোগ করুন'}</h3>
-              <button type="button" onClick={() => setMemberModal({ open: false, editing: null })} className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-            <form onSubmit={handleSaveMember} className="space-y-3">
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">সদস্যের নাম</label>
-                <input type="text" required value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
+      {memberModal.open && (() => {
+        const ownerObj = data.messOwner.memberId
+          ? data.teamMembers.find((m) => m.id === data.messOwner.memberId) || null
+          : null;
+        const showOwnerSync = Boolean(ownerObj && (!memberModal.editing || memberModal.editing.id !== ownerObj.id));
+        return (
+          <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4" onClick={() => setMemberModal({ open: false, editing: null })}>
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
+                <h3 className="text-base font-bold">{memberModal.editing ? 'সদস্য এডিট করুন' : 'নতুন সদস্য যোগ করুন'}</h3>
+                <button type="button" onClick={() => setMemberModal({ open: false, editing: null })} className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </button>
               </div>
-              <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">
-                  Initial Balance — {activePeriodName} ({sym})
+              <form onSubmit={handleSaveMember} className="space-y-3">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">সদস্যের নাম</label>
+                  <input type="text" required value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">
+                    Initial Balance — {activePeriodName} ({sym})
+                  </label>
+                  <input type="number" step="0.01" value={memberForm.initialBalance} onChange={(e) => setMemberForm({ ...memberForm, initialBalance: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
+                </div>
+                {showOwnerSync && ownerObj && (
+                  <label className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={memberForm.adjustMessOwner}
+                      onChange={(e) => setMemberForm({ ...memberForm, adjustMessOwner: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>জমা পরিবর্তন হলে মেস মালিক ({ownerObj.name})-এর জমা থেকে স্বয়ংক্রিয় সমন্বয় করুন</span>
+                  </label>
+                )}
+                <label className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input type="checkbox" checked={memberForm.isActive} onChange={(e) => setMemberForm({ ...memberForm, isActive: e.target.checked })} />
+                  <span>Active Member</span>
                 </label>
-                <input type="number" step="0.01" value={memberForm.initialBalance} onChange={(e) => setMemberForm({ ...memberForm, initialBalance: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
-              </div>
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={memberForm.isActive} onChange={(e) => setMemberForm({ ...memberForm, isActive: e.target.checked })} />
-                <span>Active Member</span>
-              </label>
-              <button type="submit" className="w-full py-2.5 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-sm font-semibold">
-                {memberModal.editing ? 'আপডেট করুন' : 'যোগ করুন'}
-              </button>
-            </form>
+                <button type="submit" className="w-full py-2.5 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-sm font-semibold">
+                  {memberModal.editing ? 'আপডেট করুন' : 'যোগ করুন'}
+                </button>
+              </form>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
+
+      {/* Advance Deposit Modal */}
+      {advanceModal && (() => {
+        const selectedMember = data.teamMembers.find((m) => String(m.id) === advanceForm.memberId) || null;
+        const ownerObj = data.messOwner.memberId
+          ? data.teamMembers.find((m) => m.id === data.messOwner.memberId) || null
+          : null;
+        const amt = Math.max(0, Number(advanceForm.amount) || 0);
+        const memberCur = selectedMember ? getPeriodInitialBalance(data, effectivePeriodId, selectedMember) : 0;
+        const memberNew = Math.round((memberCur + amt) * 100) / 100;
+        const canDeductOwner = Boolean(ownerObj && selectedMember && ownerObj.id !== selectedMember.id);
+        const ownerCur = ownerObj ? getPeriodInitialBalance(data, effectivePeriodId, ownerObj) : 0;
+        const ownerNew = Math.round((ownerCur - amt) * 100) / 100;
+
+        return (
+          <div className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4" onClick={() => setAdvanceModal(false)}>
+            <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full p-5" onClick={(e) => e.stopPropagation()}>
+              <div className="flex items-center justify-between pb-3 border-b border-slate-200 dark:border-slate-800 mb-4">
+                <div>
+                  <h3 className="text-base font-bold">অগ্রিম জমা এন্ট্রি (Advance Deposit)</h3>
+                  <p className="text-xs text-slate-500">{activePeriodName}</p>
+                </div>
+                <button type="button" onClick={() => setAdvanceModal(false)} className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center">
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+              <form onSubmit={handleSaveAdvanceDeposit} className="space-y-3.5">
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">কোন সদস্য টাকা জমা দিচ্ছে</label>
+                  <select
+                    value={advanceForm.memberId}
+                    onChange={(e) => setAdvanceForm({ ...advanceForm, memberId: e.target.value })}
+                    required
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                  >
+                    {data.teamMembers.map((m) => (
+                      <option key={m.id} value={String(m.id)}>
+                        {m.name}{ownerObj && ownerObj.id === m.id ? ' (মেস মালিক)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-semibold text-slate-500 mb-1">অগ্রিম জমার পরিমাণ ({sym})</label>
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    required
+                    value={advanceForm.amount}
+                    onChange={(e) => setAdvanceForm({ ...advanceForm, amount: e.target.value })}
+                    placeholder="100"
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                  />
+                </div>
+                {canDeductOwner && ownerObj && (
+                  <label className="flex items-start gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={advanceForm.deductFromOwner}
+                      onChange={(e) => setAdvanceForm({ ...advanceForm, deductFromOwner: e.target.checked })}
+                      className="mt-0.5"
+                    />
+                    <span>
+                      মেস মালিক ({ownerObj.name})-এর Initial জমা থেকে -{formatRupee(amt, sym)} মাইনাস করুন
+                    </span>
+                  </label>
+                )}
+                {selectedMember && (
+                  <div className="p-3 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                    <div className="flex justify-between">
+                      <span className="font-semibold">{selectedMember.name} (জমাদাতা):</span>
+                      <span className="tabular-nums font-bold text-emerald-700 dark:text-emerald-400">
+                        {formatRupee(memberCur, sym)} → {formatRupee(memberNew, sym)}
+                      </span>
+                    </div>
+                    {canDeductOwner && ownerObj && advanceForm.deductFromOwner && (
+                      <div className="flex justify-between">
+                        <span className="font-semibold">মেস মালিক ({ownerObj.name}):</span>
+                        <span className="tabular-nums font-bold text-red-600 dark:text-red-400">
+                          {formatRupee(ownerCur, sym)} → {formatRupee(ownerNew, sym)}
+                        </span>
+                      </div>
+                    )}
+                    {!ownerObj && (
+                      <div className="text-slate-500">
+                        টিপস: সেটিংস থেকে মেস মালিক নির্বাচন করলে তার Initial জমা অটোমেটিক মাইনাস হবে।
+                      </div>
+                    )}
+                  </div>
+                )}
+                <button type="submit" className="w-full py-2.5 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-sm font-semibold">
+                  অগ্রিম জমা সংরক্ষণ করুন
+                </button>
+              </form>
+            </div>
+          </div>
+        );
+      })()}
 
       {/* Period Modal */}
       {periodModal.open && (

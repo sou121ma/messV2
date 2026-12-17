@@ -63,6 +63,74 @@ if (!verifyCsrfToken($csrf)) {
 $action = trim((string) ($input['action'] ?? ''));
 $now = nowEpochMs();
 
+function getPeriodInitialBalanceForMember(PDO $pdo, int $periodId, int $memberId): float
+{
+    $stmt = $pdo->prepare(
+        'SELECT `initial_balance` FROM `period_member_balances` WHERE `period_id` = :pid AND `member_id` = :mid LIMIT 1'
+    );
+    $stmt->execute([':pid' => $periodId, ':mid' => $memberId]);
+    $val = $stmt->fetchColumn();
+    if ($val !== false) {
+        return (float) $val;
+    }
+
+    $hasAnyPmb = $pdo->query('SELECT 1 FROM `period_member_balances` LIMIT 1')->fetchColumn();
+    if ($hasAnyPmb === false) {
+        $lastPid = $pdo->query('SELECT `last_selected_period_id` FROM `app_settings` WHERE `id` = 1 LIMIT 1')->fetchColumn();
+        if ($lastPid !== false && (int) $lastPid === $periodId) {
+            $mStmt = $pdo->prepare('SELECT `initial_balance` FROM `team_members` WHERE `id` = :mid LIMIT 1');
+            $mStmt->execute([':mid' => $memberId]);
+            $legacyVal = $mStmt->fetchColumn();
+            if ($legacyVal !== false) {
+                return (float) $legacyVal;
+            }
+        }
+    }
+
+    return 0.0;
+}
+
+function upsertPeriodInitialBalance(PDO $pdo, int $periodId, int $memberId, float $balance, int $now): void
+{
+    $formatted = number_format($balance, 2, '.', '');
+    $pmb = $pdo->prepare(
+        'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
+         VALUES (:pid, :mid, :bal, :upd)
+         ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+    );
+    $pmb->execute([':pid' => $periodId, ':mid' => $memberId, ':bal' => $formatted, ':upd' => $now]);
+}
+
+function adjustMessOwnerBalanceForDelta(PDO $pdo, int $periodId, int $memberId, float $delta, int $now): ?array
+{
+    if ($periodId <= 0 || abs($delta) < 0.005) {
+        return null;
+    }
+
+    $ownerRow = $pdo->query(
+        'SELECT m.`owner_member_id`, t.`name` AS `owner_name`
+         FROM `mess_owner_config` m
+         LEFT JOIN `team_members` t ON t.`id` = m.`owner_member_id`
+         WHERE m.`id` = 1 LIMIT 1'
+    )->fetch();
+
+    $ownerId = ($ownerRow && $ownerRow['owner_member_id'] !== null) ? (int) $ownerRow['owner_member_id'] : 0;
+    if ($ownerId <= 0 || $ownerId === $memberId) {
+        return null;
+    }
+
+    $ownerCurrent = getPeriodInitialBalanceForMember($pdo, $periodId, $ownerId);
+    $ownerNew = round($ownerCurrent - $delta, 2);
+    upsertPeriodInitialBalance($pdo, $periodId, $ownerId, $ownerNew, $now);
+
+    return [
+        'ownerId'         => $ownerId,
+        'ownerName'       => (string) ($ownerRow['owner_name'] ?? 'মেস মালিক'),
+        'ownerNewBalance' => $ownerNew,
+        'delta'           => $delta,
+    ];
+}
+
 try {
     switch ($action) {
         // ====================================================================
@@ -162,83 +230,169 @@ try {
         case 'create_member': {
             $name = trim((string) ($input['name'] ?? ''));
             $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
-            $balance = number_format($balanceVal, 2, '.', '');
             $periodId = (int) ($input['periodId'] ?? 0);
             $isActive = !isset($input['isActive']) || !empty($input['isActive']) ? 1 : 0;
+            $adjustOwner = !isset($input['adjustMessOwner']) || !empty($input['adjustMessOwner']);
 
             if ($name === '') {
                 sendJsonResponse(400, ['success' => false, 'message' => 'সদস্যের নাম লিখুন।']);
             }
 
-            $stmt = $pdo->prepare(
-                'INSERT INTO `team_members` (`name`, `initial_balance`, `created_at`, `is_active`)
-                 VALUES (:n, :b, :c, :a)'
-            );
-            $stmt->execute([':n' => $name, ':b' => '0.00', ':c' => $now, ':a' => $isActive]);
-            $newId = (int) $pdo->lastInsertId();
-
-            if ($periodId > 0) {
-                $pmb = $pdo->prepare(
-                    'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
-                     VALUES (:pid, :mid, :bal, :upd)
-                     ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+            $ownerAdj = null;
+            $pdo->beginTransaction();
+            try {
+                $stmt = $pdo->prepare(
+                    'INSERT INTO `team_members` (`name`, `initial_balance`, `created_at`, `is_active`)
+                     VALUES (:n, :b, :c, :a)'
                 );
-                $pmb->execute([':pid' => $periodId, ':mid' => $newId, ':bal' => $balance, ':upd' => $now]);
+                $stmt->execute([':n' => $name, ':b' => '0.00', ':c' => $now, ':a' => $isActive]);
+                $newId = (int) $pdo->lastInsertId();
+
+                if ($periodId > 0) {
+                    upsertPeriodInitialBalance($pdo, $periodId, $newId, $balanceVal, $now);
+                    if ($adjustOwner && abs($balanceVal) >= 0.005) {
+                        $ownerAdj = adjustMessOwnerBalanceForDelta($pdo, $periodId, $newId, $balanceVal, $now);
+                    }
+                }
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $ex;
             }
 
             bumpSiteCacheVersion($pdo, 'create_member');
-            sendJsonResponse(200, ['success' => true, 'id' => $newId, 'message' => 'নতুন সদস্য যোগ করা হয়েছে।']);
+            $msg = 'নতুন সদস্য যোগ করা হয়েছে।';
+            if ($ownerAdj !== null) {
+                $msg .= sprintf(' (মেস মালিক %s-এর Initial জমা: %.2f)', $ownerAdj['ownerName'], $ownerAdj['ownerNewBalance']);
+            }
+            sendJsonResponse(200, ['success' => true, 'id' => $newId, 'message' => $msg]);
         }
 
         case 'update_member': {
             $id = (int) ($input['id'] ?? 0);
             $name = trim((string) ($input['name'] ?? ''));
             $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
-            $balance = number_format($balanceVal, 2, '.', '');
             $periodId = (int) ($input['periodId'] ?? 0);
             $isActive = !empty($input['isActive']) ? 1 : 0;
+            $adjustOwner = !isset($input['adjustMessOwner']) || !empty($input['adjustMessOwner']);
 
             if ($id <= 0 || $name === '') {
                 sendJsonResponse(400, ['success' => false, 'message' => 'সদস্যের সঠিক তথ্য দিন।']);
             }
 
-            $stmt = $pdo->prepare(
-                'UPDATE `team_members` SET `name` = :n, `is_active` = :a WHERE `id` = :id'
-            );
-            $stmt->execute([':n' => $name, ':a' => $isActive, ':id' => $id]);
+            $ownerAdj = null;
+            $pdo->beginTransaction();
+            try {
+                $prevBal = $periodId > 0 ? getPeriodInitialBalanceForMember($pdo, $periodId, $id) : 0.0;
+                $delta = round($balanceVal - $prevBal, 2);
 
-            if ($periodId > 0) {
-                $pmb = $pdo->prepare(
-                    'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
-                     VALUES (:pid, :mid, :bal, :upd)
-                     ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+                $stmt = $pdo->prepare(
+                    'UPDATE `team_members` SET `name` = :n, `is_active` = :a WHERE `id` = :id'
                 );
-                $pmb->execute([':pid' => $periodId, ':mid' => $id, ':bal' => $balance, ':upd' => $now]);
+                $stmt->execute([':n' => $name, ':a' => $isActive, ':id' => $id]);
+
+                if ($periodId > 0) {
+                    upsertPeriodInitialBalance($pdo, $periodId, $id, $balanceVal, $now);
+                    if ($adjustOwner && abs($delta) >= 0.005) {
+                        $ownerAdj = adjustMessOwnerBalanceForDelta($pdo, $periodId, $id, $delta, $now);
+                    }
+                }
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $ex;
             }
 
             bumpSiteCacheVersion($pdo, 'update_member');
-            sendJsonResponse(200, ['success' => true, 'message' => 'সদস্যের তথ্য আপডেট হয়েছে।']);
+            $msg = 'সদস্যের তথ্য আপডেট হয়েছে।';
+            if ($ownerAdj !== null) {
+                $msg .= sprintf(' (মেস মালিক %s-এর Initial জমা: %.2f)', $ownerAdj['ownerName'], $ownerAdj['ownerNewBalance']);
+            }
+            sendJsonResponse(200, ['success' => true, 'message' => $msg]);
         }
 
         case 'set_period_member_balance': {
             $periodId = (int) ($input['periodId'] ?? 0);
             $memberId = (int) ($input['memberId'] ?? 0);
             $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
-            $balance = number_format($balanceVal, 2, '.', '');
+            $adjustOwner = !isset($input['adjustMessOwner']) || !empty($input['adjustMessOwner']);
 
             if ($periodId <= 0 || $memberId <= 0) {
                 sendJsonResponse(400, ['success' => false, 'message' => 'সঠিক Period এবং সদস্য নির্বাচন করুন।']);
             }
 
-            $pmb = $pdo->prepare(
-                'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
-                 VALUES (:pid, :mid, :bal, :upd)
-                 ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
-            );
-            $pmb->execute([':pid' => $periodId, ':mid' => $memberId, ':bal' => $balance, ':upd' => $now]);
+            $ownerAdj = null;
+            $pdo->beginTransaction();
+            try {
+                $prevBal = getPeriodInitialBalanceForMember($pdo, $periodId, $memberId);
+                $delta = round($balanceVal - $prevBal, 2);
+
+                upsertPeriodInitialBalance($pdo, $periodId, $memberId, $balanceVal, $now);
+                if ($adjustOwner && abs($delta) >= 0.005) {
+                    $ownerAdj = adjustMessOwnerBalanceForDelta($pdo, $periodId, $memberId, $delta, $now);
+                }
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $ex;
+            }
 
             bumpSiteCacheVersion($pdo, 'set_period_member_balance');
-            sendJsonResponse(200, ['success' => true, 'message' => 'এই মাসের প্রাথমিক জমা আপডেট হয়েছে।']);
+            $msg = 'এই মাসের প্রাথমিক জমা আপডেট হয়েছে।';
+            if ($ownerAdj !== null) {
+                $msg .= sprintf(' (মেস মালিক %s-এর Initial জমা: %.2f)', $ownerAdj['ownerName'], $ownerAdj['ownerNewBalance']);
+            }
+            sendJsonResponse(200, ['success' => true, 'message' => $msg]);
+        }
+
+        case 'record_advance_deposit': {
+            $periodId = (int) ($input['periodId'] ?? 0);
+            $memberId = (int) ($input['memberId'] ?? 0);
+            $amount = is_numeric($input['amount'] ?? 0) ? round((float) $input['amount'], 2) : 0.0;
+            $deductFromOwner = !isset($input['deductFromOwner']) || !empty($input['deductFromOwner']);
+
+            if ($periodId <= 0 || $memberId <= 0 || $amount <= 0) {
+                sendJsonResponse(400, ['success' => false, 'message' => 'সঠিক সদস্য, সময়কাল এবং ০-এর বেশি অগ্রিম টাকার পরিমাণ দিন।']);
+            }
+
+            $mStmt = $pdo->prepare('SELECT `name` FROM `team_members` WHERE `id` = :id LIMIT 1');
+            $mStmt->execute([':id' => $memberId]);
+            $memberName = $mStmt->fetchColumn();
+            if ($memberName === false) {
+                sendJsonResponse(404, ['success' => false, 'message' => 'সদস্য পাওয়া যায়নি।']);
+            }
+
+            $ownerAdj = null;
+            $newMemberBal = 0.0;
+            $pdo->beginTransaction();
+            try {
+                $currentBal = getPeriodInitialBalanceForMember($pdo, $periodId, $memberId);
+                $newMemberBal = round($currentBal + $amount, 2);
+                upsertPeriodInitialBalance($pdo, $periodId, $memberId, $newMemberBal, $now);
+
+                if ($deductFromOwner) {
+                    $ownerAdj = adjustMessOwnerBalanceForDelta($pdo, $periodId, $memberId, $amount, $now);
+                }
+                $pdo->commit();
+            } catch (Throwable $ex) {
+                if ($pdo->inTransaction()) {
+                    $pdo->rollBack();
+                }
+                throw $ex;
+            }
+
+            bumpSiteCacheVersion($pdo, 'record_advance_deposit');
+            $msg = sprintf('%s-এর অগ্রিম জমা +%.2f যুক্ত হয়েছে (মোট Initial: %.2f)।', (string) $memberName, $amount, $newMemberBal);
+            if ($ownerAdj !== null) {
+                $msg .= sprintf(' মেস মালিক %s-এর Initial জমা হয়েছে %.2f।', $ownerAdj['ownerName'], $ownerAdj['ownerNewBalance']);
+            }
+            sendJsonResponse(200, ['success' => true, 'message' => $msg]);
         }
 
         case 'toggle_member_active': {

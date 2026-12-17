@@ -361,6 +361,7 @@
           <td class="num">${escapeHtml(formatMoney(periodBal))}</td>
           <td>${m.isActive ? `<span class="text-green">Active</span>` : `<span class="text-red">Inactive</span>`}</td>
           <td class="actions-col">
+            <button type="button" class="btn btn-outline btn-sm" data-advance-member="${m.id}">+ জমা</button>
             <button type="button" class="btn btn-outline btn-sm" data-toggle-member="${m.id}">${m.isActive ? "Deactivate" : "Activate"}</button>
             <button type="button" class="btn btn-outline btn-sm" data-edit-member="${m.id}">Edit</button>
             <button type="button" class="btn btn-danger-outline btn-sm" data-del-member="${m.id}">Delete</button>
@@ -368,6 +369,12 @@
         </tr>
       `;
     }).join("") || `<tr><td colspan="4">কোনো সদস্য নেই।</td></tr>`;
+
+    dom.adminMembersTbody.querySelectorAll("[data-advance-member]").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        openAdvanceDepositModal(Number(btn.dataset.advanceMember));
+      });
+    });
 
     dom.adminMembersTbody.querySelectorAll("[data-toggle-member]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -609,6 +616,12 @@
   function openMemberModal(existing = null) {
     const periodName = getActivePeriodName();
     const existingBal = existing ? getPeriodInitialBalance(state.selectedPeriodId, existing) : 0;
+    const owner = state.data?.messOwner || {};
+    const ownerMember = owner.memberId
+      ? (state.data.teamMembers || []).find((m) => m.id === owner.memberId) || null
+      : null;
+    const showOwnerSync = Boolean(ownerMember && (!existing || existing.id !== ownerMember.id));
+
     openModal(existing ? "সদস্য এডিট করুন" : "নতুন সদস্য যোগ করুন", `
       <form id="modalMemberForm" class="stack-form">
         <div class="form-group">
@@ -619,6 +632,12 @@
           <label>Initial Balance (${escapeHtml(periodName)} — এই মাসের জমা)</label>
           <input type="number" step="0.01" name="initialBalance" value="${escapeHtml(existingBal)}" />
         </div>
+        ${showOwnerSync ? `
+          <label class="checkbox-row">
+            <input type="checkbox" name="adjustMessOwner" checked />
+            <span>জমা পরিবর্তন হলে মেস মালিক (${escapeHtml(ownerMember.name)})-এর জমা থেকে সমন্বয় করুন</span>
+          </label>
+        ` : ""}
         <label class="checkbox-row">
           <input type="checkbox" name="isActive" ${!existing || existing.isActive ? "checked" : ""} />
           <span>Active Member (সক্রিয় সদস্য)</span>
@@ -630,6 +649,7 @@
     document.getElementById("modalMemberForm").addEventListener("submit", async (e) => {
       e.preventDefault();
       const fd = new FormData(e.target);
+      const adjustCb = e.target.querySelector('input[name="adjustMessOwner"]');
       try {
         const res = await apiPost(existing ? "update_member" : "create_member", {
           id: existing?.id,
@@ -637,6 +657,91 @@
           name: fd.get("name"),
           initialBalance: Number(fd.get("initialBalance") || 0),
           isActive: e.target.querySelector('input[name="isActive"]').checked,
+          adjustMessOwner: adjustCb ? adjustCb.checked : true,
+        });
+        closeModal();
+        showToast("success", res.message);
+        await loadAdminState();
+      } catch (err) { showToast("error", err.message); }
+    });
+  }
+
+  function openAdvanceDepositModal(preselectMemberId = null) {
+    const members = state.data?.teamMembers || [];
+    if (!state.selectedPeriodId || members.length === 0) {
+      showToast("error", "প্রথমে কমপক্ষে একটি Period এবং একজন সদস্য যোগ করুন।");
+      return;
+    }
+    const periodName = getActivePeriodName();
+    const owner = state.data?.messOwner || {};
+    const ownerMember = owner.memberId ? members.find((m) => m.id === owner.memberId) || null : null;
+    const defaultMemberId = preselectMemberId || members.find((m) => !ownerMember || m.id !== ownerMember.id)?.id || members[0].id;
+
+    openModal(`অগ্রিম জমা এন্ট্রি — ${periodName}`, `
+      <form id="modalAdvanceForm" class="stack-form">
+        <div class="form-group">
+          <label>কোন সদস্য টাকা জমা দিচ্ছে</label>
+          <select name="memberId" id="advMemberSelect" required>
+            ${members.map((m) => `<option value="${m.id}" ${m.id === defaultMemberId ? "selected" : ""}>${escapeHtml(m.name)}${ownerMember && ownerMember.id === m.id ? " (মেস মালিক)" : ""}</option>`).join("")}
+          </select>
+        </div>
+        <div class="form-group">
+          <label>অগ্রিম জমার পরিমাণ (Amount)</label>
+          <input type="number" step="0.01" min="0.01" name="amount" id="advAmountInput" required placeholder="100" />
+        </div>
+        <label class="checkbox-row" id="advOwnerDeductRow">
+          <input type="checkbox" name="deductFromOwner" id="advDeductOwnerChk" checked />
+          <span id="advOwnerDeductLabel">মেস মালিকের Initial জমা থেকে মাইনাস করুন</span>
+        </label>
+        <div id="advPreviewBox" style="padding:10px 12px;border-radius:10px;background:var(--surface-alt);border:1px solid var(--border);font-size:12px;line-height:1.6;"></div>
+        <button type="submit" class="btn btn-primary">অগ্রিম জমা সংরক্ষণ করুন</button>
+      </form>
+    `);
+
+    const memberSel = document.getElementById("advMemberSelect");
+    const amtInput = document.getElementById("advAmountInput");
+    const deductRow = document.getElementById("advOwnerDeductRow");
+    const deductChk = document.getElementById("advDeductOwnerChk");
+    const deductLabel = document.getElementById("advOwnerDeductLabel");
+    const previewBox = document.getElementById("advPreviewBox");
+
+    const updatePreview = () => {
+      const mid = Number(memberSel.value);
+      const member = members.find((m) => m.id === mid);
+      const amt = Math.max(0, Number(amtInput.value) || 0);
+      const memberCur = member ? getPeriodInitialBalance(state.selectedPeriodId, member) : 0;
+      const memberNew = roundHalfUp(memberCur + amt, 2);
+      const canDeduct = Boolean(ownerMember && member && ownerMember.id !== member.id);
+
+      deductRow.style.display = canDeduct ? "flex" : "none";
+      if (canDeduct) {
+        deductLabel.textContent = `মেস মালিক (${ownerMember.name})-এর Initial জমা থেকে -${formatMoney(amt)} মাইনাস করুন`;
+      }
+
+      let html = `<div><strong>${escapeHtml(member?.name || "")}:</strong> Initial ${escapeHtml(formatMoney(memberCur))} → <strong>${escapeHtml(formatMoney(memberNew))}</strong></div>`;
+      if (canDeduct && deductChk.checked) {
+        const ownerCur = getPeriodInitialBalance(state.selectedPeriodId, ownerMember);
+        const ownerNew = roundHalfUp(ownerCur - amt, 2);
+        html += `<div style="margin-top:4px;color:var(--danger);"><strong>মেস মালিক (${escapeHtml(ownerMember.name)}):</strong> Initial ${escapeHtml(formatMoney(ownerCur))} → <strong>${escapeHtml(formatMoney(ownerNew))}</strong></div>`;
+      } else if (!ownerMember) {
+        html += `<div style="margin-top:4px;color:var(--muted);">টিপস: সেটিংস থেকে মেস মালিক নির্বাচন করলে তার Initial জমা অটোমেটিক মাইনাস হবে।</div>`;
+      }
+      previewBox.innerHTML = html;
+    };
+
+    memberSel.addEventListener("change", updatePreview);
+    amtInput.addEventListener("input", updatePreview);
+    deductChk.addEventListener("change", updatePreview);
+    updatePreview();
+
+    document.getElementById("modalAdvanceForm").addEventListener("submit", async (e) => {
+      e.preventDefault();
+      try {
+        const res = await apiPost("record_advance_deposit", {
+          periodId: state.selectedPeriodId,
+          memberId: Number(memberSel.value),
+          amount: Number(amtInput.value),
+          deductFromOwner: deductChk.checked,
         });
         closeModal();
         showToast("success", res.message);
@@ -737,6 +842,8 @@
   document.getElementById("openNewExpenseModalBtn")?.addEventListener("click", () => openExpenseModal());
   document.getElementById("quickAddMealBtn")?.addEventListener("click", () => openMealModal());
   document.getElementById("openNewMealModalBtn")?.addEventListener("click", () => openMealModal());
+  document.getElementById("quickAddAdvanceBtn")?.addEventListener("click", () => openAdvanceDepositModal());
+  document.getElementById("openAdvanceDepositModalBtn")?.addEventListener("click", () => openAdvanceDepositModal());
   document.getElementById("openNewMemberModalBtn")?.addEventListener("click", () => openMemberModal());
   document.getElementById("openNewPeriodModalBtn")?.addEventListener("click", () => openPeriodModal());
 
