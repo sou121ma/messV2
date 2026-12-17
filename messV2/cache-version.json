@@ -1,6 +1,6 @@
 {
-  "version": "1797489625382-v2.2",
-  "updatedAt": "17 Dec 2026, 06:40:25 AM",
-  "updatedAtUnix": 1797489625,
-  "reason": "advance_deposit_owner_deduction"
+  "version": "1797491400000-v2.2.1",
+  "updatedAt": "17 Dec 2026, 07:10:00 AM",
+  "updatedAtUnix": 1797491400,
+  "reason": "payment_modal_3d_buttons"
 }

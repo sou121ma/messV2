@@ -1048,7 +1048,7 @@
         <div class="kv-row"><span class="kv-label">সদস্য</span><span class="kv-val">${escapeHtml(row.member?.name || "")}</span></div>
         <div class="kv-row"><span class="kv-label">মোট জমা</span><span class="kv-val tabular-nums">${escapeHtml(formatRupee(row.totalDeposit))}</span></div>
         <div class="kv-row"><span class="kv-label">মিল খরচ</span><span class="kv-val tabular-nums">${escapeHtml(formatRupee(row.displayMealCost))}</span></div>
-        <div class="kv-row"><span class="kv-label">বর্তমান হিসাব</span><span class="kv-val ${dueCls} tabular-nums">${escapeHtml(formatSignedBalance(row.displayDue))}</span></div>
+        <div class="kv-row kv-row-net"><span class="kv-label">বর্তমান হিসাব</span><span class="kv-val ${dueCls} tabular-nums">${escapeHtml(formatSignedBalance(row.displayDue))}</span></div>
       </div>
     `;
     dom.paymentMemberStatusBox.classList.remove("hidden");
@@ -1071,8 +1071,28 @@
     const sym = state.currencySymbol || "₹";
 
     dom.paymentActionButtons.innerHTML = `
-      ${hasDue ? `<button type="button" id="payDueUpiBtn" class="pay-due-btn">Pay Due (${escapeHtml(sym)}${roundedDue})</button>` : ""}
-      <button type="button" id="payAdvanceUpiBtn" class="pay-advance-btn">Pay Advance</button>
+      ${hasDue ? `
+        <button type="button" id="payDueUpiBtn" class="pay-due-btn">
+          <svg class="pay-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <rect x="2" y="5" width="20" height="14" rx="3"></rect>
+            <line x1="2" y1="10" x2="22" y2="10"></line>
+          </svg>
+          <span class="pay-btn-text">
+            <span>Pay Due (${escapeHtml(sym)}${roundedDue})</span>
+            <span class="pay-btn-sub">বকেয়া টাকা UPI-তে পরিশোধ করুন</span>
+          </span>
+        </button>
+      ` : ""}
+      <button type="button" id="payAdvanceUpiBtn" class="pay-advance-btn">
+        <svg class="pay-btn-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+          <path d="M12 5v14"></path>
+          <path d="M5 12h14"></path>
+        </svg>
+        <span class="pay-btn-text">
+          <span>Pay Advance</span>
+          <span class="pay-btn-sub">নিজের ইচ্ছামতো অগ্রিম টাকা জমা দিন</span>
+        </span>
+      </button>
     `;
     dom.paymentActionButtons.classList.remove("hidden");
 

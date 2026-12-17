@@ -7,6 +7,7 @@ import {
   Info,
   Lock,
   Moon,
+  Plus,
   Printer,
   RefreshCw,
   Search,
@@ -1166,19 +1167,19 @@ export const PublicView: React.FC<PublicViewProps> = ({
                 </div>
 
                 {selectedPayRow && (
-                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
-                    <div className="flex justify-between">
+                  <div className="p-4 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2.5">
+                    <div className="flex items-center justify-between gap-4">
                       <span className="text-slate-500">মোট জমা</span>
                       <span className="font-semibold tabular-nums">{formatRupee(selectedPayRow.totalDeposit, sym)}</span>
                     </div>
-                    <div className="flex justify-between">
+                    <div className="flex items-center justify-between gap-4">
                       <span className="text-slate-500">মিল খরচ</span>
                       <span className="font-semibold tabular-nums">{formatRupee(selectedPayRow.displayMealCost, sym)}</span>
                     </div>
-                    <div className="flex justify-between pt-1.5 border-t border-slate-200 dark:border-slate-700">
-                      <span className="font-semibold">বর্তমান হিসাব</span>
+                    <div className="flex items-center justify-between gap-4 px-3.5 py-2.5 mt-1 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-700 shadow-xs">
+                      <span className="font-bold text-slate-800 dark:text-slate-100">বর্তমান হিসাব</span>
                       <span
-                        className={`font-bold tabular-nums ${
+                        className={`text-sm font-extrabold tabular-nums ${
                           selectedPayRow.isGet
                             ? 'text-emerald-700 dark:text-emerald-400'
                             : selectedPayRow.isPay
@@ -1193,24 +1194,36 @@ export const PublicView: React.FC<PublicViewProps> = ({
                 )}
 
                 {selectedPayRow && upiId && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                  <div className="flex flex-col gap-3.5 pt-1 pb-1">
                     {hasDue && (
                       <button
                         type="button"
                         onClick={() => handleTriggerUpi(roundedDue, 'Mess Due')}
-                        className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold tabular-nums"
+                        className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-b from-red-500 to-red-600 hover:brightness-105 text-white border border-red-700 border-b-[5px] border-b-red-900 shadow-[inset_0_1px_0_rgba(255,255,255,0.34),0_8px_16px_rgba(185,28,28,0.28)] hover:-translate-y-0.5 active:translate-y-[3px] active:border-b-2 transition-all flex items-center justify-center gap-3 select-none cursor-pointer"
                       >
-                        Pay Due ({sym}{roundedDue})
+                        <Wallet className="w-5 h-5 shrink-0" />
+                        <span className="flex flex-col items-start leading-tight">
+                          <span className="text-[15px] font-bold tabular-nums">
+                            Pay Due ({sym}{roundedDue})
+                          </span>
+                          <span className="text-[11px] font-medium text-red-100">
+                            বকেয়া টাকা UPI-তে পরিশোধ করুন
+                          </span>
+                        </span>
                       </button>
                     )}
                     <button
                       type="button"
                       onClick={() => handleTriggerUpi(null, 'Mess Advance')}
-                      className={`py-2.5 px-4 rounded-xl bg-[#0D244F] dark:bg-[#2563EB] hover:opacity-95 text-white text-sm font-bold ${
-                        hasDue ? '' : 'sm:col-span-2'
-                      }`}
+                      className="w-full py-3.5 px-4 rounded-2xl bg-gradient-to-b from-blue-600 via-[#163A7A] to-[#0D244F] hover:brightness-110 text-white border border-blue-900 border-b-[5px] border-b-[#071430] shadow-[inset_0_1px_0_rgba(255,255,255,0.3),0_8px_16px_rgba(13,36,79,0.28)] hover:-translate-y-0.5 active:translate-y-[3px] active:border-b-2 transition-all flex items-center justify-center gap-3 select-none cursor-pointer"
                     >
-                      Pay Advance
+                      <Plus className="w-5 h-5 shrink-0" />
+                      <span className="flex flex-col items-start leading-tight">
+                        <span className="text-[15px] font-bold">Pay Advance</span>
+                        <span className="text-[11px] font-medium text-blue-100">
+                          নিজের ইচ্ছামতো অগ্রিম টাকা জমা দিন
+                        </span>
+                      </span>
                     </button>
                   </div>
                 )}
