@@ -137,18 +137,48 @@ function buildMesserHisabBackupArray(PDO $pdo): array
         ];
     }
 
+    // 9. periodMemberBalances (Per-period initial deposits)
+    $periodMemberBalances = [];
+    $stmt = $pdo->query('SELECT `id`, `period_id`, `member_id`, `initial_balance`, `updated_at` FROM `period_member_balances` ORDER BY `period_id` ASC, `member_id` ASC');
+    foreach ($stmt->fetchAll() as $row) {
+        $periodMemberBalances[] = [
+            'id'             => (int) $row['id'],
+            'periodId'       => (int) $row['period_id'],
+            'memberId'       => (int) $row['member_id'],
+            'initialBalance' => formatDecimalForBackup($row['initial_balance']),
+            'updatedAt'      => (int) $row['updated_at'],
+        ];
+    }
+
+    // 10. messOwner (Mess Owner UPI & Mobile config)
+    $ownerRow = $pdo->query(
+        'SELECT m.`id`, m.`owner_member_id`, m.`upi_id`, m.`mobile_number`, m.`updated_at`, t.`name` AS `owner_name`
+         FROM `mess_owner_config` m
+         LEFT JOIN `team_members` t ON t.`id` = m.`owner_member_id`
+         WHERE m.`id` = 1 LIMIT 1'
+    )->fetch();
+    $messOwner = [
+        'memberId'     => ($ownerRow && $ownerRow['owner_member_id'] !== null) ? (int) $ownerRow['owner_member_id'] : null,
+        'memberName'   => ($ownerRow && !empty($ownerRow['owner_name'])) ? (string) $ownerRow['owner_name'] : '',
+        'upiId'        => $ownerRow ? (string) $ownerRow['upi_id'] : '',
+        'mobileNumber' => $ownerRow ? (string) $ownerRow['mobile_number'] : '',
+        'updatedAt'    => $ownerRow ? (int) $ownerRow['updated_at'] : nowEpochMs(),
+    ];
+
     return [
-        'app'              => 'MesserHisab',
-        'schemaVersion'    => 1,
-        'exportedAt'       => nowEpochMs(),
-        'userProfile'      => $userProfile,
-        'appSettings'      => $appSettings,
-        'teamMembers'      => $teamMembers,
-        'mealPeriods'      => $mealPeriods,
-        'marketExpenses'   => $marketExpenses,
-        'mealEntries'      => $mealEntries,
-        'mealParticipants' => $mealParticipants,
-        'exportedPdfs'     => $exportedPdfs,
+        'app'                  => 'MesserHisab',
+        'schemaVersion'        => 1,
+        'exportedAt'           => nowEpochMs(),
+        'userProfile'          => $userProfile,
+        'appSettings'          => $appSettings,
+        'messOwner'            => $messOwner,
+        'teamMembers'          => $teamMembers,
+        'mealPeriods'          => $mealPeriods,
+        'periodMemberBalances' => $periodMemberBalances,
+        'marketExpenses'       => $marketExpenses,
+        'mealEntries'          => $mealEntries,
+        'mealParticipants'     => $mealParticipants,
+        'exportedPdfs'         => $exportedPdfs,
     ];
 }
 
@@ -243,6 +273,7 @@ function syncBackupToDatabase(PDO $pdo, array $decoded): array
         $pdo->exec('DELETE FROM `meal_participants`');
         $pdo->exec('DELETE FROM `meal_entries`');
         $pdo->exec('DELETE FROM `market_expenses`');
+        $pdo->exec('DELETE FROM `period_member_balances`');
         $pdo->exec('DELETE FROM `exported_pdfs`');
         $pdo->exec('DELETE FROM `meal_periods`');
         $pdo->exec('DELETE FROM `team_members`');
@@ -429,6 +460,70 @@ function syncBackupToDatabase(PDO $pdo, array $decoded): array
             }
         }
 
+        // 9. period_member_balances (if present in JSON, or migrate non-zero legacy initialBalance to lastSelectedPeriodId)
+        $hasPeriodBalancesInJson = is_array($decoded['periodMemberBalances'] ?? null) && count($decoded['periodMemberBalances']) > 0;
+        $insPmb = $pdo->prepare(
+            'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
+             VALUES (:pid, :mid, :bal, :upd)
+             ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+        );
+        if ($hasPeriodBalancesInJson) {
+            foreach ($decoded['periodMemberBalances'] as $pmb) {
+                if (!is_array($pmb)) {
+                    continue;
+                }
+                $pid = (int) ($pmb['periodId'] ?? 0);
+                $mid = (int) ($pmb['memberId'] ?? 0);
+                if (!isset($validPeriodIds[$pid]) || !isset($validMemberIds[$mid])) {
+                    continue;
+                }
+                $insPmb->execute([
+                    ':pid' => $pid,
+                    ':mid' => $mid,
+                    ':bal' => is_numeric($pmb['initialBalance'] ?? null) ? number_format((float) $pmb['initialBalance'], 2, '.', '') : '0.00',
+                    ':upd' => (int) ($pmb['updatedAt'] ?? $now),
+                ]);
+            }
+        } else {
+            $fallbackPid = $lastPeriod && isset($validPeriodIds[$lastPeriod]) ? $lastPeriod : (count($validPeriodIds) ? (int) array_key_first($validPeriodIds) : 0);
+            if ($fallbackPid > 0) {
+                foreach ($decoded['teamMembers'] as $m) {
+                    if (!is_array($m)) {
+                        continue;
+                    }
+                    $mid = (int) ($m['id'] ?? 0);
+                    $bal = is_numeric($m['initialBalance'] ?? null) ? (float) $m['initialBalance'] : 0.0;
+                    if ($mid > 0 && isset($validMemberIds[$mid]) && abs($bal) > 0.0001) {
+                        $insPmb->execute([
+                            ':pid' => $fallbackPid,
+                            ':mid' => $mid,
+                            ':bal' => number_format($bal, 2, '.', ''),
+                            ':upd' => $now,
+                        ]);
+                    }
+                }
+            }
+        }
+
+        // 10. mess_owner_config (if present in JSON, preserve existing config if omitted in standard Android JSON)
+        if (is_array($decoded['messOwner'] ?? null)) {
+            $owner = $decoded['messOwner'];
+            $ownerMid = isset($owner['memberId']) && is_numeric($owner['memberId']) && isset($validMemberIds[(int) $owner['memberId']])
+                ? (int) $owner['memberId']
+                : null;
+            $updOwner = $pdo->prepare(
+                'INSERT INTO `mess_owner_config` (`id`, `owner_member_id`, `upi_id`, `mobile_number`, `updated_at`)
+                 VALUES (1, :mid, :upi, :mob, :upd)
+                 ON DUPLICATE KEY UPDATE `owner_member_id` = VALUES(`owner_member_id`), `upi_id` = VALUES(`upi_id`), `mobile_number` = VALUES(`mobile_number`), `updated_at` = VALUES(`updated_at`)'
+            );
+            $updOwner->execute([
+                ':mid' => $ownerMid,
+                ':upi' => trim((string) ($owner['upiId'] ?? '')),
+                ':mob' => trim((string) ($owner['mobileNumber'] ?? '')),
+                ':upd' => (int) ($owner['updatedAt'] ?? $now),
+            ]);
+        }
+
         $pdo->exec('SET FOREIGN_KEY_CHECKS = 1');
         $pdo->commit();
     } catch (Throwable $ex) {
@@ -446,6 +541,7 @@ function syncBackupToDatabase(PDO $pdo, array $decoded): array
     $tablesToReset = [
         'team_members',
         'meal_periods',
+        'period_member_balances',
         'market_expenses',
         'meal_entries',
         'meal_participants',

@@ -161,7 +161,9 @@ try {
         // ====================================================================
         case 'create_member': {
             $name = trim((string) ($input['name'] ?? ''));
-            $balance = is_numeric($input['initialBalance'] ?? 0) ? number_format((float) $input['initialBalance'], 2, '.', '') : '0.00';
+            $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
+            $balance = number_format($balanceVal, 2, '.', '');
+            $periodId = (int) ($input['periodId'] ?? 0);
             $isActive = !isset($input['isActive']) || !empty($input['isActive']) ? 1 : 0;
 
             if ($name === '') {
@@ -172,8 +174,17 @@ try {
                 'INSERT INTO `team_members` (`name`, `initial_balance`, `created_at`, `is_active`)
                  VALUES (:n, :b, :c, :a)'
             );
-            $stmt->execute([':n' => $name, ':b' => $balance, ':c' => $now, ':a' => $isActive]);
+            $stmt->execute([':n' => $name, ':b' => '0.00', ':c' => $now, ':a' => $isActive]);
             $newId = (int) $pdo->lastInsertId();
+
+            if ($periodId > 0) {
+                $pmb = $pdo->prepare(
+                    'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
+                     VALUES (:pid, :mid, :bal, :upd)
+                     ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+                );
+                $pmb->execute([':pid' => $periodId, ':mid' => $newId, ':bal' => $balance, ':upd' => $now]);
+            }
 
             bumpSiteCacheVersion($pdo, 'create_member');
             sendJsonResponse(200, ['success' => true, 'id' => $newId, 'message' => 'নতুন সদস্য যোগ করা হয়েছে।']);
@@ -182,7 +193,9 @@ try {
         case 'update_member': {
             $id = (int) ($input['id'] ?? 0);
             $name = trim((string) ($input['name'] ?? ''));
-            $balance = is_numeric($input['initialBalance'] ?? 0) ? number_format((float) $input['initialBalance'], 2, '.', '') : '0.00';
+            $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
+            $balance = number_format($balanceVal, 2, '.', '');
+            $periodId = (int) ($input['periodId'] ?? 0);
             $isActive = !empty($input['isActive']) ? 1 : 0;
 
             if ($id <= 0 || $name === '') {
@@ -190,12 +203,42 @@ try {
             }
 
             $stmt = $pdo->prepare(
-                'UPDATE `team_members` SET `name` = :n, `initial_balance` = :b, `is_active` = :a WHERE `id` = :id'
+                'UPDATE `team_members` SET `name` = :n, `is_active` = :a WHERE `id` = :id'
             );
-            $stmt->execute([':n' => $name, ':b' => $balance, ':a' => $isActive, ':id' => $id]);
+            $stmt->execute([':n' => $name, ':a' => $isActive, ':id' => $id]);
+
+            if ($periodId > 0) {
+                $pmb = $pdo->prepare(
+                    'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
+                     VALUES (:pid, :mid, :bal, :upd)
+                     ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+                );
+                $pmb->execute([':pid' => $periodId, ':mid' => $id, ':bal' => $balance, ':upd' => $now]);
+            }
 
             bumpSiteCacheVersion($pdo, 'update_member');
             sendJsonResponse(200, ['success' => true, 'message' => 'সদস্যের তথ্য আপডেট হয়েছে।']);
+        }
+
+        case 'set_period_member_balance': {
+            $periodId = (int) ($input['periodId'] ?? 0);
+            $memberId = (int) ($input['memberId'] ?? 0);
+            $balanceVal = is_numeric($input['initialBalance'] ?? 0) ? (float) $input['initialBalance'] : 0.0;
+            $balance = number_format($balanceVal, 2, '.', '');
+
+            if ($periodId <= 0 || $memberId <= 0) {
+                sendJsonResponse(400, ['success' => false, 'message' => 'সঠিক Period এবং সদস্য নির্বাচন করুন।']);
+            }
+
+            $pmb = $pdo->prepare(
+                'INSERT INTO `period_member_balances` (`period_id`, `member_id`, `initial_balance`, `updated_at`)
+                 VALUES (:pid, :mid, :bal, :upd)
+                 ON DUPLICATE KEY UPDATE `initial_balance` = VALUES(`initial_balance`), `updated_at` = VALUES(`updated_at`)'
+            );
+            $pmb->execute([':pid' => $periodId, ':mid' => $memberId, ':bal' => $balance, ':upd' => $now]);
+
+            bumpSiteCacheVersion($pdo, 'set_period_member_balance');
+            sendJsonResponse(200, ['success' => true, 'message' => 'এই মাসের প্রাথমিক জমা আপডেট হয়েছে।']);
         }
 
         case 'toggle_member_active': {
@@ -448,6 +491,41 @@ try {
 
             bumpSiteCacheVersion($pdo, 'update_settings');
             sendJsonResponse(200, ['success' => true, 'message' => 'অ্যাপ সেটিংস সংরক্ষিত হয়েছে।']);
+        }
+
+        case 'update_mess_owner': {
+            $ownerMemberId = isset($input['memberId']) && is_numeric($input['memberId']) && (int) $input['memberId'] > 0
+                ? (int) $input['memberId']
+                : null;
+            $upiId = trim((string) ($input['upiId'] ?? ''));
+            $mobile = trim((string) ($input['mobileNumber'] ?? ''));
+
+            if ($ownerMemberId !== null) {
+                $chk = $pdo->prepare('SELECT `id` FROM `team_members` WHERE `id` = :id LIMIT 1');
+                $chk->execute([':id' => $ownerMemberId]);
+                if ($chk->fetchColumn() === false) {
+                    sendJsonResponse(400, ['success' => false, 'message' => 'নির্বাচিত সদস্য পাওয়া যায়নি।']);
+                }
+            }
+
+            if ($upiId !== '' && strpos($upiId, '@') === false) {
+                sendJsonResponse(400, ['success' => false, 'message' => 'সঠিক UPI ID লিখুন (যেমন: name@upi)।']);
+            }
+
+            $stmt = $pdo->prepare(
+                'INSERT INTO `mess_owner_config` (`id`, `owner_member_id`, `upi_id`, `mobile_number`, `updated_at`)
+                 VALUES (1, :mid, :upi, :mob, :upd)
+                 ON DUPLICATE KEY UPDATE `owner_member_id` = VALUES(`owner_member_id`), `upi_id` = VALUES(`upi_id`), `mobile_number` = VALUES(`mobile_number`), `updated_at` = VALUES(`updated_at`)'
+            );
+            $stmt->execute([
+                ':mid' => $ownerMemberId,
+                ':upi' => $upiId,
+                ':mob' => $mobile,
+                ':upd' => $now,
+            ]);
+
+            bumpSiteCacheVersion($pdo, 'update_mess_owner');
+            sendJsonResponse(200, ['success' => true, 'message' => 'মেস মালিক (Mess Owner) এবং UPI তথ্য সংরক্ষিত হয়েছে।']);
         }
 
         case 'change_password': {

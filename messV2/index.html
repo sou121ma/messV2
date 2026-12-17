@@ -97,6 +97,14 @@
               <div class="header-date" id="currentDateLabel">--</div>
             </div>
 
+            <button class="pay-header-btn" id="openPaymentHeaderBtn" type="button" title="UPI Payment" aria-label="Pay Mess Owner">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+                <line x1="2" y1="10" x2="22" y2="10"></line>
+              </svg>
+              <span>পেমেন্ট</span>
+            </button>
+
             <button class="icon-header-btn" id="themeToggleBtn" type="button" title="Toggle Light / Dark Theme" aria-label="Toggle Theme">
               <svg class="icon-sun" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
                 <circle cx="12" cy="12" r="5"></circle>
@@ -201,9 +209,14 @@
                   <h2 class="section-title">Team Members (সদস্য তালিকা)</h2>
                   <p class="section-sub" id="teamActiveCountLabel">মোট 0 জন সক্রিয় সদস্য</p>
                 </div>
-                <button class="outline-btn compact-btn" id="openDepositsFromHomeBtn" type="button">
-                  কে কত জমা দিয়েছে
-                </button>
+                <div class="section-btn-row">
+                  <button class="primary-btn compact-btn" id="openPaymentHomeBtn" type="button">
+                    পেমেন্ট (UPI Pay)
+                  </button>
+                  <button class="outline-btn compact-btn" id="openDepositsFromHomeBtn" type="button">
+                    কে কত জমা দিয়েছে
+                  </button>
+                </div>
               </div>
 
               <div class="search-box-wrap" id="memberSearchWrap">
@@ -340,9 +353,10 @@
                   <thead>
                     <tr>
                       <th class="col-name">সদস্য (Name)</th>
+                      <th class="col-num">Initial</th>
+                      <th class="col-num">বাজার জমা</th>
                       <th class="col-meal">মিল</th>
-                      <th class="col-num">জমা (Paid)</th>
-                      <th class="col-num">মিল খরচ (Cost)</th>
+                      <th class="col-num">মিল খরচ</th>
                       <th class="col-due">হিসাব (পাবে / দেবে)</th>
                     </tr>
                   </thead>
@@ -361,6 +375,22 @@
           <!-- TAB 4: তথ্য / INFO -->
           <section class="tab-view hidden" id="view-info" data-view="info">
             <div class="info-grid">
+              <article class="info-card">
+                <div class="info-card-header">
+                  <div class="info-icon-box" aria-hidden="true">
+                    <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+                      <rect x="2" y="5" width="20" height="14" rx="2"></rect>
+                      <line x1="2" y1="10" x2="22" y2="10"></line>
+                    </svg>
+                  </div>
+                  <h2 class="info-card-title">মেস মালিক ও পেমেন্ট (Mess Owner UPI)</h2>
+                </div>
+                <div class="info-kv-list" id="infoOwnerBody"></div>
+                <div class="info-card-actions">
+                  <button class="primary-btn full-width" id="openPaymentInfoBtn" type="button">UPI পেমেন্ট করুন (Pay Due / Advance)</button>
+                </div>
+              </article>
+
               <article class="info-card">
                 <div class="info-card-header">
                   <div class="info-icon-box" aria-hidden="true">
@@ -505,6 +535,39 @@
     </div>
   </div>
 
-  <script src="script.js?v=2.0.0" defer></script>
+  <!-- UPI Payment Modal -->
+  <div class="modal-backdrop hidden no-print" id="paymentModalBackdrop" role="dialog" aria-modal="true" aria-labelledby="paymentModalTitle">
+    <div class="modal-sheet">
+      <div class="modal-header">
+        <div class="modal-title-wrap">
+          <h3 class="modal-title" id="paymentModalTitle">মেস পেমেন্ট (UPI Payment)</h3>
+          <span class="modal-subtitle-text" id="paymentModalPeriod">--</span>
+        </div>
+        <button class="modal-close-btn" id="paymentModalCloseBtn" type="button" aria-label="Close payment modal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="payment-instructions-box">
+          <strong>নির্দেশনা (Instructions):</strong>
+          <p>পেমেন্ট হয়ে গেলে অনুগ্রহ করে অপেক্ষা করুন, মেস মালিক কিছুক্ষণের মধ্যেই আপনার হিসাব আপডেট করে দেবেন।</p>
+        </div>
+
+        <div class="payment-owner-card" id="paymentOwnerSummary"></div>
+
+        <div class="payment-field-group">
+          <label for="paymentMemberSelect" class="payment-field-label">আপনার নাম নির্বাচন করুন (Select Member)</label>
+          <select id="paymentMemberSelect" class="filter-select full-width"></select>
+        </div>
+
+        <div id="paymentMemberStatusBox" class="payment-member-status hidden"></div>
+
+        <div id="paymentActionButtons" class="payment-action-buttons hidden"></div>
+      </div>
+      <div class="modal-footer">
+        <button class="outline-btn" id="paymentModalCancelBtn" type="button">ফিরে যান (Close)</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="script.js?v=2.1.0" defer></script>
 </body>
 </html>

@@ -105,6 +105,35 @@ CREATE TABLE IF NOT EXISTS `exported_pdfs` (
   PRIMARY KEY (`id`)
 ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
 
+CREATE TABLE IF NOT EXISTS `period_member_balances` (
+  `id` INT NOT NULL AUTO_INCREMENT,
+  `period_id` INT NOT NULL,
+  `member_id` INT NOT NULL,
+  `initial_balance` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+  `updated_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  UNIQUE KEY `uq_period_member` (`period_id`, `member_id`),
+  KEY `idx_pmb_member` (`member_id`),
+  CONSTRAINT `fk_pmb_period`
+    FOREIGN KEY (`period_id`) REFERENCES `meal_periods` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE,
+  CONSTRAINT `fk_pmb_member`
+    FOREIGN KEY (`member_id`) REFERENCES `team_members` (`id`)
+    ON DELETE CASCADE ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
+CREATE TABLE IF NOT EXISTS `mess_owner_config` (
+  `id` INT NOT NULL,
+  `owner_member_id` INT NULL DEFAULT NULL,
+  `upi_id` VARCHAR(120) NOT NULL DEFAULT '',
+  `mobile_number` VARCHAR(50) NOT NULL DEFAULT '',
+  `updated_at` BIGINT NOT NULL DEFAULT 0,
+  PRIMARY KEY (`id`),
+  CONSTRAINT `fk_mess_owner_member`
+    FOREIGN KEY (`owner_member_id`) REFERENCES `team_members` (`id`)
+    ON DELETE SET NULL ON UPDATE CASCADE
+) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci;
+
 CREATE TABLE IF NOT EXISTS `admin_users` (
   `id` INT NOT NULL AUTO_INCREMENT,
   `username` VARCHAR(64) NOT NULL,

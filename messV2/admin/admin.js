@@ -38,6 +38,11 @@
     modalBody: document.getElementById("adminModalBody"),
     modalCloseBtn: document.getElementById("adminModalCloseBtn"),
     // Settings
+    messOwnerForm: document.getElementById("messOwnerForm"),
+    ownerMemberSelect: document.getElementById("ownerMemberSelect"),
+    ownerUpiInput: document.getElementById("ownerUpiInput"),
+    ownerMobileInput: document.getElementById("ownerMobileInput"),
+    membersPeriodInitCol: document.getElementById("membersPeriodInitCol"),
     backupUploadForm: document.getElementById("backupUploadForm"),
     backupFileInput: document.getElementById("backupFileInput"),
     backupUploadBtn: document.getElementById("backupUploadBtn"),
@@ -146,6 +151,22 @@
     }
   }
 
+  function getPeriodInitialBalance(periodId, member) {
+    if (!periodId || !member) return 0;
+    const list = Array.isArray(state.data?.periodMemberBalances) ? state.data.periodMemberBalances : [];
+    const found = list.find((b) => b.periodId === periodId && b.memberId === member.id);
+    if (found) return Number(found.initialBalance || 0);
+    if (list.length === 0 && state.data?.appSettings?.lastSelectedPeriodId === periodId) {
+      return Number(member.initialBalance || 0);
+    }
+    return 0;
+  }
+
+  function getActivePeriodName() {
+    const p = (state.data?.mealPeriods || []).find((x) => x.id === state.selectedPeriodId);
+    return p ? p.periodName : "Period";
+  }
+
   function calculateActiveSummary() {
     const data = state.data;
     const pid = state.selectedPeriodId;
@@ -171,7 +192,7 @@
 
     const rows = members.map((m) => {
       const paid = roundHalfUp(expenses.filter((e) => e.paidByMemberId === m.id).reduce((a, e) => a + Number(e.amount || 0), 0), 2);
-      const initBal = Number(m.initialBalance || 0);
+      const initBal = getPeriodInitialBalance(pid, m);
       const deposit = roundHalfUp(initBal + paid, 2);
       const mMeals = mealsByMember.get(m.id) || 0;
       const cost = roundHalfUp(totalMeals > 0 ? mealRateExact * mMeals : 0, 2);
@@ -200,6 +221,7 @@
 
   function renderOverview(summary) {
     const activeMembersCount = (state.data.teamMembers || []).filter((m) => m.isActive).length;
+    const ownerId = state.data.messOwner?.memberId || null;
     dom.overviewKpiGrid.innerHTML = `
       <div class="kpi-card"><div class="kpi-label">মোট বাজার খরচ</div><div class="kpi-val">${escapeHtml(formatMoney(summary.totalExpense))}</div></div>
       <div class="kpi-card"><div class="kpi-label">মোট মিল সংখ্যা</div><div class="kpi-val">${summary.totalMeals}</div></div>
@@ -214,9 +236,10 @@
         : r.due > 0
           ? `+${formatMoney(r.due)} (দেবে)`
           : "Settled";
+      const ownerTag = ownerId === r.member.id ? " · মেস মালিক" : "";
       return `
         <tr>
-          <td><strong>${escapeHtml(r.member.name)}</strong>${r.member.isActive ? "" : " (Inactive)"}</td>
+          <td><strong>${escapeHtml(r.member.name)}</strong>${r.member.isActive ? "" : " (Inactive)"}${escapeHtml(ownerTag)}</td>
           <td class="num">${escapeHtml(formatMoney(r.initBal))}</td>
           <td class="num">${escapeHtml(formatMoney(r.paid))}</td>
           <td class="num">${r.mMeals}</td>
@@ -323,18 +346,28 @@
 
   function renderMembers() {
     const members = state.data.teamMembers || [];
-    dom.adminMembersTbody.innerHTML = members.map((m) => `
-      <tr>
-        <td><strong>${escapeHtml(m.name)}</strong></td>
-        <td class="num">${escapeHtml(formatMoney(m.initialBalance))}</td>
-        <td>${m.isActive ? `<span class="text-green">Active</span>` : `<span class="text-red">Inactive</span>`}</td>
-        <td class="actions-col">
-          <button type="button" class="btn btn-outline btn-sm" data-toggle-member="${m.id}">${m.isActive ? "Deactivate" : "Activate"}</button>
-          <button type="button" class="btn btn-outline btn-sm" data-edit-member="${m.id}">Edit</button>
-          <button type="button" class="btn btn-danger-outline btn-sm" data-del-member="${m.id}">Delete</button>
-        </td>
-      </tr>
-    `).join("") || `<tr><td colspan="4">কোনো সদস্য নেই।</td></tr>`;
+    const periodName = getActivePeriodName();
+    const ownerId = state.data.messOwner?.memberId || null;
+    if (dom.membersPeriodInitCol) {
+      dom.membersPeriodInitCol.textContent = `Initial (${periodName})`;
+    }
+
+    dom.adminMembersTbody.innerHTML = members.map((m) => {
+      const periodBal = getPeriodInitialBalance(state.selectedPeriodId, m);
+      const ownerTag = ownerId === m.id ? " · মেস মালিক" : "";
+      return `
+        <tr>
+          <td><strong>${escapeHtml(m.name)}</strong>${escapeHtml(ownerTag)}</td>
+          <td class="num">${escapeHtml(formatMoney(periodBal))}</td>
+          <td>${m.isActive ? `<span class="text-green">Active</span>` : `<span class="text-red">Inactive</span>`}</td>
+          <td class="actions-col">
+            <button type="button" class="btn btn-outline btn-sm" data-toggle-member="${m.id}">${m.isActive ? "Deactivate" : "Activate"}</button>
+            <button type="button" class="btn btn-outline btn-sm" data-edit-member="${m.id}">Edit</button>
+            <button type="button" class="btn btn-danger-outline btn-sm" data-del-member="${m.id}">Delete</button>
+          </td>
+        </tr>
+      `;
+    }).join("") || `<tr><td colspan="4">কোনো সদস্য নেই।</td></tr>`;
 
     dom.adminMembersTbody.querySelectorAll("[data-toggle-member]").forEach((btn) => {
       btn.addEventListener("click", async () => {
@@ -415,6 +448,15 @@
   }
 
   function renderSettings() {
+    const members = state.data.teamMembers || [];
+    const owner = state.data.messOwner || {};
+    if (dom.ownerMemberSelect) {
+      dom.ownerMemberSelect.innerHTML = `<option value="">-- মেস মালিক নির্বাচন করুন --</option>` +
+        members.map((m) => `<option value="${m.id}" ${owner.memberId === m.id ? "selected" : ""}>${escapeHtml(m.name)}</option>`).join("");
+    }
+    if (dom.ownerUpiInput) dom.ownerUpiInput.value = owner.upiId || "";
+    if (dom.ownerMobileInput) dom.ownerMobileInput.value = owner.mobileNumber || "";
+
     dom.profileNameInput.value = state.data.userProfile?.name || "";
     dom.profileMobileInput.value = state.data.userProfile?.mobileNumber || "";
     dom.settingsCurrencyInput.value = state.data.appSettings?.currencySymbol || "₹";
@@ -565,6 +607,8 @@
   }
 
   function openMemberModal(existing = null) {
+    const periodName = getActivePeriodName();
+    const existingBal = existing ? getPeriodInitialBalance(state.selectedPeriodId, existing) : 0;
     openModal(existing ? "সদস্য এডিট করুন" : "নতুন সদস্য যোগ করুন", `
       <form id="modalMemberForm" class="stack-form">
         <div class="form-group">
@@ -572,8 +616,8 @@
           <input type="text" name="name" required value="${existing ? escapeHtml(existing.name) : ""}" placeholder="সদস্যের নাম" />
         </div>
         <div class="form-group">
-          <label>Initial Balance (পূর্বের জমা)</label>
-          <input type="number" step="0.01" name="initialBalance" value="${existing ? escapeHtml(existing.initialBalance) : "0"}" />
+          <label>Initial Balance (${escapeHtml(periodName)} — এই মাসের জমা)</label>
+          <input type="number" step="0.01" name="initialBalance" value="${escapeHtml(existingBal)}" />
         </div>
         <label class="checkbox-row">
           <input type="checkbox" name="isActive" ${!existing || existing.isActive ? "checked" : ""} />
@@ -589,6 +633,7 @@
       try {
         const res = await apiPost(existing ? "update_member" : "create_member", {
           id: existing?.id,
+          periodId: state.selectedPeriodId,
           name: fd.get("name"),
           initialBalance: Number(fd.get("initialBalance") || 0),
           isActive: e.target.querySelector('input[name="isActive"]').checked,
@@ -753,6 +798,19 @@
     if (!confirm("নতুন API Token তৈরি করলে পুরনো টোকেন আর কাজ করবে না। নিশ্চিত?")) return;
     try {
       const r = await apiPost("update_upload_token", { enabled: dom.uploadTokenEnabledChk.checked, regenerate: true });
+      showToast("success", r.message);
+      await loadAdminState();
+    } catch (err) { showToast("error", err.message); }
+  });
+
+  dom.messOwnerForm?.addEventListener("submit", async (e) => {
+    e.preventDefault();
+    try {
+      const r = await apiPost("update_mess_owner", {
+        memberId: dom.ownerMemberSelect.value ? Number(dom.ownerMemberSelect.value) : null,
+        upiId: dom.ownerUpiInput.value,
+        mobileNumber: dom.ownerMobileInput.value,
+      });
       showToast("success", r.message);
       await loadAdminState();
     } catch (err) { showToast("error", err.message); }

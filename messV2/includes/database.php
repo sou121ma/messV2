@@ -233,6 +233,35 @@ function ensureDatabaseSchema(PDO $pdo): void
             PRIMARY KEY (`id`)
         ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
 
+        "CREATE TABLE IF NOT EXISTS `period_member_balances` (
+            `id` INT NOT NULL AUTO_INCREMENT,
+            `period_id` INT NOT NULL,
+            `member_id` INT NOT NULL,
+            `initial_balance` DECIMAL(12,2) NOT NULL DEFAULT 0.00,
+            `updated_at` BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (`id`),
+            UNIQUE KEY `uq_period_member` (`period_id`, `member_id`),
+            KEY `idx_pmb_member` (`member_id`),
+            CONSTRAINT `fk_pmb_period`
+                FOREIGN KEY (`period_id`) REFERENCES `meal_periods` (`id`)
+                ON DELETE CASCADE ON UPDATE CASCADE,
+            CONSTRAINT `fk_pmb_member`
+                FOREIGN KEY (`member_id`) REFERENCES `team_members` (`id`)
+                ON DELETE CASCADE ON UPDATE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
+        "CREATE TABLE IF NOT EXISTS `mess_owner_config` (
+            `id` INT NOT NULL,
+            `owner_member_id` INT NULL DEFAULT NULL,
+            `upi_id` VARCHAR(120) NOT NULL DEFAULT '',
+            `mobile_number` VARCHAR(50) NOT NULL DEFAULT '',
+            `updated_at` BIGINT NOT NULL DEFAULT 0,
+            PRIMARY KEY (`id`),
+            CONSTRAINT `fk_mess_owner_member`
+                FOREIGN KEY (`owner_member_id`) REFERENCES `team_members` (`id`)
+                ON DELETE SET NULL ON UPDATE CASCADE
+        ) ENGINE=InnoDB DEFAULT CHARSET=utf8mb4 COLLATE=utf8mb4_unicode_ci",
+
         "CREATE TABLE IF NOT EXISTS `admin_users` (
             `id` INT NOT NULL AUTO_INCREMENT,
             `username` VARCHAR(64) NOT NULL,
@@ -263,6 +292,10 @@ function ensureDatabaseSchema(PDO $pdo): void
     // Ensure singleton user_profile row
     $stmt = $pdo->prepare('INSERT IGNORE INTO `user_profile` (`id`, `name`, `mobile_number`, `updated_at`) VALUES (1, :name, :mobile, :updated)');
     $stmt->execute([':name' => 'Mess Manager', ':mobile' => '', ':updated' => $now]);
+
+    // Ensure singleton mess_owner_config row
+    $ownerStmt = $pdo->prepare('INSERT IGNORE INTO `mess_owner_config` (`id`, `owner_member_id`, `upi_id`, `mobile_number`, `updated_at`) VALUES (1, NULL, :upi, :mob, :upd)');
+    $ownerStmt->execute([':upi' => '', ':mob' => '', ':upd' => $now]);
 
     // Seed default admin account if admin_users table is empty (documented in README.md)
     $adminCount = (int) $pdo->query('SELECT COUNT(*) FROM `admin_users`')->fetchColumn();

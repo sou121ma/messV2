@@ -55,14 +55,32 @@ export interface MealParticipant {
   memberId: number;
 }
 
+export interface PeriodMemberBalance {
+  id: number;
+  periodId: number;
+  memberId: number;
+  initialBalance: number;
+  updatedAt: number;
+}
+
+export interface MessOwnerConfig {
+  memberId: number | null;
+  memberName: string;
+  upiId: string;
+  mobileNumber: string;
+  updatedAt: number;
+}
+
 export interface MesserHisabData {
   app: 'MesserHisab';
   schemaVersion: number;
   exportedAt: number;
   userProfile: UserProfile;
   appSettings: AppSettings;
+  messOwner: MessOwnerConfig;
   teamMembers: TeamMember[];
   mealPeriods: MealPeriod[];
+  periodMemberBalances: PeriodMemberBalance[];
   marketExpenses: MarketExpense[];
   mealEntries: MealEntry[];
   mealParticipants: MealParticipant[];
@@ -194,6 +212,54 @@ export function normalizeMesserHisabJson(raw: unknown): MesserHisabData {
   }
   const up = (obj.userProfile as Record<string, unknown>) || {};
   const as = (obj.appSettings as Record<string, unknown>) || {};
+  const mo = (obj.messOwner as Record<string, unknown>) || {};
+
+  const teamMembers: TeamMember[] = (obj.teamMembers as Array<Record<string, unknown>>).map((m) => ({
+    id: Number(m.id),
+    name: String(m.name || 'Unnamed'),
+    initialBalance: Number(m.initialBalance || 0) || 0,
+    createdAt: Number(m.createdAt || Date.now()),
+    isActive: m.isActive !== false,
+  }));
+
+  const mealPeriods: MealPeriod[] = (obj.mealPeriods as Array<Record<string, unknown>>).map((p) => ({
+    id: Number(p.id),
+    periodName: String(p.periodName || 'Period'),
+    startDate: Number(p.startDate || 0),
+    endDate: Number(p.endDate || 0),
+    createdAt: Number(p.createdAt || Date.now()),
+  }));
+
+  const lastSelectedPeriodId =
+    as.lastSelectedPeriodId != null
+      ? Number(as.lastSelectedPeriodId)
+      : mealPeriods[0]?.id ?? null;
+
+  let periodMemberBalances: PeriodMemberBalance[] = Array.isArray(obj.periodMemberBalances)
+    ? (obj.periodMemberBalances as Array<Record<string, unknown>>).map((pb, idx) => ({
+        id: Number(pb.id || idx + 1),
+        periodId: Number(pb.periodId),
+        memberId: Number(pb.memberId),
+        initialBalance: Number(pb.initialBalance || 0) || 0,
+        updatedAt: Number(pb.updatedAt || Date.now()),
+      }))
+    : [];
+
+  if (periodMemberBalances.length === 0 && lastSelectedPeriodId !== null) {
+    let nextPbId = 1;
+    periodMemberBalances = teamMembers
+      .filter((m) => Math.abs(m.initialBalance) > 0.0001)
+      .map((m) => ({
+        id: nextPbId++,
+        periodId: lastSelectedPeriodId,
+        memberId: m.id,
+        initialBalance: m.initialBalance,
+        updatedAt: Number(obj.exportedAt || Date.now()),
+      }));
+  }
+
+  const ownerMemberId = mo.memberId != null && Number(mo.memberId) > 0 ? Number(mo.memberId) : null;
+  const ownerMember = ownerMemberId ? teamMembers.find((m) => m.id === ownerMemberId) : null;
 
   return {
     app: 'MesserHisab',
@@ -209,22 +275,18 @@ export function normalizeMesserHisabJson(raw: unknown): MesserHisabData {
       id: Number(as.id || 1),
       theme: String(as.theme || 'LIGHT').toUpperCase() === 'DARK' ? 'DARK' : 'LIGHT',
       currencySymbol: String(as.currencySymbol || '₹') || '₹',
-      lastSelectedPeriodId: as.lastSelectedPeriodId != null ? Number(as.lastSelectedPeriodId) : null,
+      lastSelectedPeriodId,
     },
-    teamMembers: (obj.teamMembers as Array<Record<string, unknown>>).map((m) => ({
-      id: Number(m.id),
-      name: String(m.name || 'Unnamed'),
-      initialBalance: Number(m.initialBalance || 0) || 0,
-      createdAt: Number(m.createdAt || Date.now()),
-      isActive: m.isActive !== false,
-    })),
-    mealPeriods: (obj.mealPeriods as Array<Record<string, unknown>>).map((p) => ({
-      id: Number(p.id),
-      periodName: String(p.periodName || 'Period'),
-      startDate: Number(p.startDate || 0),
-      endDate: Number(p.endDate || 0),
-      createdAt: Number(p.createdAt || Date.now()),
-    })),
+    messOwner: {
+      memberId: ownerMemberId,
+      memberName: String(mo.memberName || ownerMember?.name || ''),
+      upiId: String(mo.upiId || ''),
+      mobileNumber: String(mo.mobileNumber || ''),
+      updatedAt: Number(mo.updatedAt || 0),
+    },
+    teamMembers,
+    mealPeriods,
+    periodMemberBalances,
     marketExpenses: (obj.marketExpenses as Array<Record<string, unknown>>).map((e) => ({
       id: Number(e.id),
       periodId: Number(e.periodId),
@@ -255,21 +317,51 @@ export function normalizeMesserHisabJson(raw: unknown): MesserHisabData {
   };
 }
 
+export function getPeriodInitialBalance(
+  data: MesserHisabData,
+  periodId: number | null,
+  member: TeamMember
+): number {
+  if (periodId !== null) {
+    const entry = data.periodMemberBalances.find(
+      (pb) => pb.periodId === periodId && pb.memberId === member.id
+    );
+    if (entry) return Number(entry.initialBalance) || 0;
+    if (data.periodMemberBalances.length === 0 && data.appSettings.lastSelectedPeriodId === periodId) {
+      return Number(member.initialBalance) || 0;
+    }
+    return 0;
+  }
+  return Number(member.initialBalance) || 0;
+}
+
 export function serializeToAndroidBackupJson(data: MesserHisabData): string {
+  const activePeriodId = data.appSettings.lastSelectedPeriodId;
   const out = {
     app: 'MesserHisab',
     schemaVersion: 1,
     exportedAt: Date.now(),
     userProfile: data.userProfile,
     appSettings: data.appSettings,
-    teamMembers: data.teamMembers.map((m) => ({
-      id: m.id,
-      name: m.name,
-      initialBalance: Math.abs(m.initialBalance) < 0.0001 ? '0' : m.initialBalance.toFixed(2),
-      createdAt: m.createdAt,
-      isActive: m.isActive,
-    })),
+    messOwner: data.messOwner,
+    teamMembers: data.teamMembers.map((m) => {
+      const bal = activePeriodId !== null ? getPeriodInitialBalance(data, activePeriodId, m) : m.initialBalance;
+      return {
+        id: m.id,
+        name: m.name,
+        initialBalance: Math.abs(bal) < 0.0001 ? '0' : bal.toFixed(2),
+        createdAt: m.createdAt,
+        isActive: m.isActive,
+      };
+    }),
     mealPeriods: data.mealPeriods,
+    periodMemberBalances: data.periodMemberBalances.map((pb) => ({
+      id: pb.id,
+      periodId: pb.periodId,
+      memberId: pb.memberId,
+      initialBalance: Math.abs(pb.initialBalance) < 0.0001 ? '0' : pb.initialBalance.toFixed(2),
+      updatedAt: pb.updatedAt,
+    })),
     marketExpenses: data.marketExpenses.map((e) => ({
       id: e.id,
       periodId: e.periodId,
@@ -306,7 +398,11 @@ export function calculatePeriodSummary(data: MesserHisabData, periodId: number |
   }
 
   const relevantMembers = data.teamMembers.filter(
-    (m) => m.isActive || expenseMemberIds.has(m.id) || mealMemberIds.has(m.id)
+    (m) =>
+      m.isActive ||
+      expenseMemberIds.has(m.id) ||
+      mealMemberIds.has(m.id) ||
+      Math.abs(getPeriodInitialBalance(data, period?.id ?? null, m)) > 0.0001
   );
 
   const totalExpensePaise = periodExpenses.reduce((acc, e) => acc + Math.round(e.amount * 100), 0);
@@ -339,9 +435,10 @@ export function calculatePeriodSummary(data: MesserHisabData, periodId: number |
     const dinnerMeals = dMap.get(member.id) || 0;
     const memberMeals = breakfastMeals + lunchMeals + dinnerMeals;
 
+    const initialBalance = getPeriodInitialBalance(data, period?.id ?? null, member);
     const memberExpenses = expensesByMember.get(member.id) || [];
     const marketPayments = memberExpenses.reduce((acc, e) => acc + Math.round(e.amount * 100), 0) / 100;
-    const totalDeposit = roundHalfUp(member.initialBalance + marketPayments, 2);
+    const totalDeposit = roundHalfUp(initialBalance + marketPayments, 2);
     const displayMealCost = roundHalfUp(totalMeals > 0 ? mealRateExact * memberMeals : 0, 2);
     const displayDue = roundHalfUp(displayMealCost - totalDeposit, 2);
 
@@ -351,7 +448,7 @@ export function calculatePeriodSummary(data: MesserHisabData, periodId: number |
       breakfastMeals,
       lunchMeals,
       dinnerMeals,
-      initialBalance: member.initialBalance,
+      initialBalance,
       marketPayments,
       totalDeposit,
       displayMealCost,

@@ -1,9 +1,10 @@
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import {
   Calendar,
   Check,
   Copy,
   Download,
+  IndianRupee,
   KeyRound,
   LayoutDashboard,
   LogOut,
@@ -27,6 +28,7 @@ import {
   formatPeriodRangeUtc,
   formatRupee,
   formatSignedBalance,
+  getPeriodInitialBalance,
   normalizeMesserHisabJson,
   serializeToAndroidBackupJson,
   type MarketExpense,
@@ -111,9 +113,30 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const [currencySymbol, setCurrencySymbol] = useState(data.appSettings.currencySymbol);
   const [defaultTheme, setDefaultTheme] = useState<'LIGHT' | 'DARK'>(data.appSettings.theme);
   const [defaultPeriod, setDefaultPeriod] = useState<string>(String(data.appSettings.lastSelectedPeriodId ?? ''));
+  const [ownerMemberId, setOwnerMemberId] = useState<string>(
+    data.messOwner.memberId ? String(data.messOwner.memberId) : ''
+  );
+  const [ownerUpiId, setOwnerUpiId] = useState(data.messOwner.upiId);
+  const [ownerMobileNumber, setOwnerMobileNumber] = useState(data.messOwner.mobileNumber);
   const [tokenEnabled, setTokenEnabled] = useState(true);
   const [uploadToken, setUploadToken] = useState('mh_live_9e4c8a1f7b2d6e04a3b9c5f81d2e7a40');
   const [copiedToken, setCopiedToken] = useState(false);
+
+  const activePeriodName = useMemo(
+    () => sortedPeriods.find((p) => p.id === effectivePeriodId)?.periodName || 'Active Period',
+    [sortedPeriods, effectivePeriodId]
+  );
+
+  useEffect(() => {
+    setProfileName(data.userProfile.name);
+    setProfileMobile(data.userProfile.mobileNumber);
+    setCurrencySymbol(data.appSettings.currencySymbol);
+    setDefaultTheme(data.appSettings.theme);
+    setDefaultPeriod(String(data.appSettings.lastSelectedPeriodId ?? ''));
+    setOwnerMemberId(data.messOwner.memberId ? String(data.messOwner.memberId) : '');
+    setOwnerUpiId(data.messOwner.upiId);
+    setOwnerMobileNumber(data.messOwner.mobileNumber);
+  }, [data.userProfile, data.appSettings, data.messOwner]);
 
   const periodExpenses = useMemo(() => {
     const q = expSearch.trim().toLowerCase();
@@ -170,9 +193,10 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   };
 
   const openMemberEditor = (editing: TeamMember | null = null) => {
+    const periodBal = editing ? getPeriodInitialBalance(data, effectivePeriodId, editing) : 0;
     setMemberForm({
       name: editing?.name || '',
-      initialBalance: editing ? String(editing.initialBalance) : '0',
+      initialBalance: editing ? String(periodBal) : '0',
       isActive: editing ? editing.isActive : true,
     });
     setMemberModal({ open: true, editing });
@@ -276,30 +300,83 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
   const handleSaveMember = (e: React.FormEvent) => {
     e.preventDefault();
     if (!memberForm.name.trim()) return;
+    const trimmedName = memberForm.name.trim();
     const bal = Number(memberForm.initialBalance) || 0;
     onUpdateData((prev) => {
+      const targetPeriodId = effectivePeriodId ?? prev.appSettings.lastSelectedPeriodId;
+      const upsertPeriodBal = (
+        list: MesserHisabData['periodMemberBalances'],
+        memberId: number
+      ): MesserHisabData['periodMemberBalances'] => {
+        if (targetPeriodId === null) return list;
+        const existingIdx = list.findIndex(
+          (pb) => pb.periodId === targetPeriodId && pb.memberId === memberId
+        );
+        if (existingIdx >= 0) {
+          return list.map((pb, idx) =>
+            idx === existingIdx ? { ...pb, initialBalance: bal, updatedAt: Date.now() } : pb
+          );
+        }
+        return [
+          ...list,
+          {
+            id: nextId(list),
+            periodId: targetPeriodId,
+            memberId,
+            initialBalance: bal,
+            updatedAt: Date.now(),
+          },
+        ];
+      };
+
       if (memberModal.editing) {
+        const editingId = memberModal.editing.id;
         return {
           ...prev,
           exportedAt: Date.now(),
           teamMembers: prev.teamMembers.map((m) =>
-            m.id === memberModal.editing!.id
-              ? { ...m, name: memberForm.name.trim(), initialBalance: bal, isActive: memberForm.isActive }
+            m.id === editingId
+              ? {
+                  ...m,
+                  name: trimmedName,
+                  initialBalance:
+                    targetPeriodId === prev.appSettings.lastSelectedPeriodId ? bal : m.initialBalance,
+                  isActive: memberForm.isActive,
+                }
               : m
           ),
+          periodMemberBalances: upsertPeriodBal(prev.periodMemberBalances, editingId),
+          messOwner:
+            prev.messOwner.memberId === editingId
+              ? { ...prev.messOwner, memberName: trimmedName }
+              : prev.messOwner,
         };
       }
+
+      const newMemberId = nextId(prev.teamMembers);
       return {
         ...prev,
         exportedAt: Date.now(),
         teamMembers: [
           ...prev.teamMembers,
-          { id: nextId(prev.teamMembers), name: memberForm.name.trim(), initialBalance: bal, createdAt: Date.now(), isActive: memberForm.isActive },
+          {
+            id: newMemberId,
+            name: trimmedName,
+            initialBalance: bal,
+            createdAt: Date.now(),
+            isActive: memberForm.isActive,
+          },
         ],
+        periodMemberBalances: upsertPeriodBal(prev.periodMemberBalances, newMemberId),
       };
     });
     setMemberModal({ open: false, editing: null });
-    notify('success', memberModal.editing ? 'সদস্যের তথ্য আপডেট হয়েছে।' : 'নতুন সদস্য যোগ করা হয়েছে।');
+    notify(
+      'success',
+      memberModal.editing
+        ? `${activePeriodName}-এর জন্য সদস্যের তথ্য আপডেট হয়েছে।`
+        : 'নতুন সদস্য যোগ করা হয়েছে।'
+    );
   };
 
   const handleDeleteMember = (member: TeamMember) => {
@@ -316,6 +393,11 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
       ...prev,
       exportedAt: Date.now(),
       teamMembers: prev.teamMembers.filter((m) => m.id !== member.id),
+      periodMemberBalances: prev.periodMemberBalances.filter((pb) => pb.memberId !== member.id),
+      messOwner:
+        prev.messOwner.memberId === member.id
+          ? { ...prev.messOwner, memberId: null, memberName: '' }
+          : prev.messOwner,
     }));
     notify('success', 'সদস্য মুছে ফেলা হয়েছে।');
   };
@@ -637,7 +719,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                       {summary.rows.map((r) => (
                         <tr key={r.member.id}>
-                          <td className="py-2.5 px-4 font-semibold">{r.member.name}</td>
+                          <td className="py-2.5 px-4 font-semibold">
+                            {r.member.name}
+                            {data.messOwner.memberId === r.member.id && (
+                              <span className="text-xs font-semibold text-blue-600 dark:text-blue-400"> · মেস মালিক</span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-4 text-right tabular-nums">{formatCompactRupee(r.initialBalance, sym)}</td>
                           <td className="py-2.5 px-4 text-right tabular-nums">{formatCompactRupee(r.marketPayments, sym)}</td>
                           <td className="py-2.5 px-4 text-center tabular-nums">{r.totalMeals}</td>
@@ -829,7 +916,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
               <div className="flex items-center justify-between gap-3 flex-wrap">
                 <div>
                   <h2 className="text-base font-bold">সদস্য তালিকা (Team Members)</h2>
-                  <p className="text-xs text-slate-500">সদস্য যোগ, Initial Balance ও Active/Inactive স্ট্যাটাস</p>
+                  <p className="text-xs text-slate-500">
+                    Initial Balance প্রতিটি Period অনুযায়ী পৃথকভাবে সংরক্ষিত হয় ({activePeriodName})
+                  </p>
                 </div>
                 <button
                   type="button"
@@ -845,16 +934,23 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                   <thead>
                     <tr className="bg-slate-50 dark:bg-slate-800/60 text-xs text-slate-500">
                       <th className="py-2.5 px-3 text-left">নাম</th>
-                      <th className="py-2.5 px-3 text-right">Initial Balance</th>
+                      <th className="py-2.5 px-3 text-right">Initial ({activePeriodName})</th>
                       <th className="py-2.5 px-3 text-left">স্ট্যাটাস</th>
                       <th className="py-2.5 px-3 text-right">অ্যাকশন</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                    {data.teamMembers.map((m) => (
+                    {data.teamMembers.map((m) => {
+                      const periodInitBal = getPeriodInitialBalance(data, effectivePeriodId, m);
+                      return (
                       <tr key={m.id}>
-                        <td className="py-2.5 px-3 font-semibold">{m.name}</td>
-                        <td className="py-2.5 px-3 text-right tabular-nums">{formatRupee(m.initialBalance, sym)}</td>
+                        <td className="py-2.5 px-3 font-semibold">
+                          {m.name}
+                          {data.messOwner.memberId === m.id && (
+                            <span className="text-xs font-semibold text-blue-600 dark:text-blue-400"> · মেস মালিক</span>
+                          )}
+                        </td>
+                        <td className="py-2.5 px-3 text-right tabular-nums">{formatRupee(periodInitBal, sym)}</td>
                         <td className="py-2.5 px-3">
                           <span className={m.isActive ? 'text-emerald-700 dark:text-emerald-400 font-semibold text-xs' : 'text-red-600 dark:text-red-400 font-semibold text-xs'}>
                             {m.isActive ? 'Active' : 'Inactive'}
@@ -892,7 +988,8 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                           </button>
                         </td>
                       </tr>
-                    ))}
+                      );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -967,6 +1064,7 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                                 ...prev,
                                 exportedAt: Date.now(),
                                 mealPeriods: remPeriods,
+                                periodMemberBalances: prev.periodMemberBalances.filter((pb) => pb.periodId !== p.id),
                                 marketExpenses: prev.marketExpenses.filter((e) => e.periodId !== p.id),
                                 mealEntries: prev.mealEntries.filter((me) => me.periodId !== p.id),
                                 mealParticipants: prev.mealParticipants.filter((mp) => !deletedMealIds.has(mp.mealEntryId)),
@@ -997,6 +1095,90 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
           {/* SETTINGS, BACKUP EXPORT/UPLOAD & ANDROID V2.2 TOKEN */}
           {section === 'settings' && (
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              {/* Mess Owner & UPI Settings */}
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
+                <div>
+                  <h2 className="text-base font-bold flex items-center gap-2">
+                    <IndianRupee className="w-4 h-4 text-blue-600" />
+                    <span>মেস মালিক ও UPI পেমেন্ট সেটিংস</span>
+                  </h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    সদস্যদের কাছ থেকে অগ্রিম ও বকেয়া পেমেন্ট গ্রহণের জন্য মেস মালিক ও তাঁর UPI ID সেট করুন।
+                  </p>
+                </div>
+                <form
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const trimmedUpi = ownerUpiId.trim();
+                    if (trimmedUpi && !trimmedUpi.includes('@')) {
+                      notify('error', 'সঠিক UPI ID লিখুন (যেমন: username@okicici বা mobile@ybl)।');
+                      return;
+                    }
+                    const selectedMemberId = ownerMemberId ? Number(ownerMemberId) : null;
+                    const ownerMemberObj = selectedMemberId
+                      ? data.teamMembers.find((m) => m.id === selectedMemberId) || null
+                      : null;
+                    onUpdateData((prev) => ({
+                      ...prev,
+                      exportedAt: Date.now(),
+                      messOwner: {
+                        memberId: selectedMemberId,
+                        memberName: ownerMemberObj?.name || '',
+                        upiId: trimmedUpi,
+                        mobileNumber: ownerMobileNumber.trim(),
+                        updatedAt: Date.now(),
+                      },
+                    }));
+                    notify('success', 'মেস মালিক ও UPI পেমেন্ট তথ্য সংরক্ষিত হয়েছে।');
+                  }}
+                  className="space-y-3"
+                >
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">
+                      মেস মালিক নির্বাচন করুন (Select Mess Owner)
+                    </label>
+                    <select
+                      value={ownerMemberId}
+                      onChange={(e) => setOwnerMemberId(e.target.value)}
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                    >
+                      <option value="">-- মেস মালিক নির্বাচন করুন --</option>
+                      {data.teamMembers.map((m) => (
+                        <option key={m.id} value={String(m.id)}>
+                          {m.name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">UPI ID (যেমন: name@oksbi)</label>
+                    <input
+                      type="text"
+                      value={ownerUpiId}
+                      onChange={(e) => setOwnerUpiId(e.target.value)}
+                      placeholder="example@okicici"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm font-mono"
+                    />
+                  </div>
+                  <div>
+                    <label className="block text-xs font-semibold text-slate-500 mb-1">মেস মালিকের মোবাইল নম্বর</label>
+                    <input
+                      type="text"
+                      value={ownerMobileNumber}
+                      onChange={(e) => setOwnerMobileNumber(e.target.value)}
+                      placeholder="+91 98XXXXXXXX"
+                      className="w-full h-9 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                    />
+                  </div>
+                  <button
+                    type="submit"
+                    className="px-4 py-2 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-xs font-semibold"
+                  >
+                    মেস মালিক সেভ করুন
+                  </button>
+                </form>
+              </div>
+
               {/* Backup & Restore */}
               <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5 space-y-4">
                 <div>
@@ -1038,12 +1220,12 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                     type="button"
                     onClick={() => {
                       onResetToAttachedBackup();
-                      notify('success', 'আপনার সংযুক্ত December 2026 ব্যাকআপ ডেটা পুনরুদ্ধার করা হয়েছে।');
+                      notify('success', 'প্রিলোডেড ব্যাকআপ ডেটা পুনরুদ্ধার করা হয়েছে।');
                     }}
                     className="w-full py-2 px-3 rounded-lg border border-slate-200 dark:border-slate-700 text-xs font-semibold flex items-center justify-center gap-1.5 hover:bg-slate-50 dark:hover:bg-slate-800"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
-                    <span>Reset to Original December 2026 Backup</span>
+                    <span>Reset to Preloaded Backup</span>
                   </button>
                 </div>
               </div>
@@ -1376,7 +1558,9 @@ export const AdminPanel: React.FC<AdminPanelProps> = ({
                 <input type="text" required value={memberForm.name} onChange={(e) => setMemberForm({ ...memberForm, name: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
               </div>
               <div>
-                <label className="block text-xs font-semibold text-slate-500 mb-1">Initial Balance ({sym})</label>
+                <label className="block text-xs font-semibold text-slate-500 mb-1">
+                  Initial Balance — {activePeriodName} ({sym})
+                </label>
                 <input type="number" step="0.01" value={memberForm.initialBalance} onChange={(e) => setMemberForm({ ...memberForm, initialBalance: e.target.value })} className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm" />
               </div>
               <label className="flex items-center gap-2 text-sm cursor-pointer">

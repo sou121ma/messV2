@@ -81,10 +81,14 @@
     billFooterSummary: document.getElementById("billFooterSummary"),
     printBillBtn: document.getElementById("printBillBtn"),
     // Info
+    infoOwnerBody: document.getElementById("infoOwnerBody"),
     infoProfileBody: document.getElementById("infoProfileBody"),
     infoBackupBody: document.getElementById("infoBackupBody"),
     infoPdfsCard: document.getElementById("infoPdfsCard"),
     infoPdfsBody: document.getElementById("infoPdfsBody"),
+    openPaymentHeaderBtn: document.getElementById("openPaymentHeaderBtn"),
+    openPaymentHomeBtn: document.getElementById("openPaymentHomeBtn"),
+    openPaymentInfoBtn: document.getElementById("openPaymentInfoBtn"),
     // Modal
     modalBackdrop: document.getElementById("modalBackdrop"),
     modalTitle: document.getElementById("modalTitle"),
@@ -92,6 +96,15 @@
     modalBody: document.getElementById("modalBody"),
     modalCloseBtn: document.getElementById("modalCloseBtn"),
     modalOkBtn: document.getElementById("modalOkBtn"),
+    // Payment Modal
+    paymentModalBackdrop: document.getElementById("paymentModalBackdrop"),
+    paymentModalPeriod: document.getElementById("paymentModalPeriod"),
+    paymentOwnerSummary: document.getElementById("paymentOwnerSummary"),
+    paymentMemberSelect: document.getElementById("paymentMemberSelect"),
+    paymentMemberStatusBox: document.getElementById("paymentMemberStatusBox"),
+    paymentActionButtons: document.getElementById("paymentActionButtons"),
+    paymentModalCloseBtn: document.getElementById("paymentModalCloseBtn"),
+    paymentModalCancelBtn: document.getElementById("paymentModalCancelBtn"),
   };
 
   function escapeHtml(value) {
@@ -208,16 +221,35 @@
     applyTheme(saved || defaultFromDb || "LIGHT");
   }
 
-  // Financial Calculator (Exact 1:1 Port of FinancialCalculator.kt + BREAKFAST support)
-  function calculatePeriodSummary(period, allMembers, periodExpenses, periodMealsWithParticipants) {
+  function getPeriodInitialBalance(periodId, member, periodMemberBalances, appSettings) {
+    if (!periodId || !member) return 0;
+    const list = Array.isArray(periodMemberBalances) ? periodMemberBalances : [];
+    const found = list.find((b) => b.periodId === periodId && b.memberId === member.id);
+    if (found) return parseMoney(found.initialBalance);
+    if (list.length === 0 && appSettings?.lastSelectedPeriodId === periodId) {
+      return parseMoney(member.initialBalance);
+    }
+    return 0;
+  }
+
+  // Financial Calculator (Exact 1:1 Port of FinancialCalculator.kt + Per-Period Initial Balances)
+  function calculatePeriodSummary(period, allMembers, periodExpenses, periodMealsWithParticipants, periodMemberBalances = [], appSettings = null) {
+    const pid = period ? period.id : null;
     const expenseMemberIds = new Set(periodExpenses.map((e) => e.paidByMemberId));
     const mealMemberIds = new Set();
     for (const item of periodMealsWithParticipants) {
       for (const p of item.participants) mealMemberIds.add(p.memberId);
     }
+    const initMemberIds = new Set(
+      pid
+        ? (periodMemberBalances || [])
+            .filter((b) => b.periodId === pid && Math.abs(parseMoney(b.initialBalance)) > 0.0001)
+            .map((b) => b.memberId)
+        : []
+    );
 
     const relevantMembers = allMembers.filter(
-      (m) => m.isActive || expenseMemberIds.has(m.id) || mealMemberIds.has(m.id)
+      (m) => m.isActive || expenseMemberIds.has(m.id) || mealMemberIds.has(m.id) || initMemberIds.has(m.id)
     );
 
     const totalExpensePaise = periodExpenses.reduce((acc, e) => acc + Math.round(e.amount * 100), 0);
@@ -253,7 +285,8 @@
       const memberExpenses = expensesByMember.get(member.id) || [];
       const marketPaymentsPaise = memberExpenses.reduce((acc, e) => acc + Math.round(e.amount * 100), 0);
       const marketPayments = marketPaymentsPaise / 100;
-      const totalDeposit = roundHalfUp(member.initialBalance + marketPayments, 2);
+      const periodInitial = getPeriodInitialBalance(pid, member, periodMemberBalances, appSettings);
+      const totalDeposit = roundHalfUp(periodInitial + marketPayments, 2);
 
       const exactMealCost = totalMeals > 0 ? mealRateExact * memberMeals : 0;
       const displayMealCost = roundHalfUp(exactMealCost, 2);
@@ -266,7 +299,7 @@
         breakfastMeals,
         lunchMeals,
         dinnerMeals,
-        initialBalance: member.initialBalance,
+        initialBalance: periodInitial,
         marketPayments,
         totalDeposit,
         displayMealCost,
@@ -330,7 +363,14 @@
     for (const period of sortedPeriods) {
       summariesByPeriod.set(
         period.id,
-        calculatePeriodSummary(period, backup.teamMembers, expensesByPeriod.get(period.id) || [], mealsByPeriod.get(period.id) || [])
+        calculatePeriodSummary(
+          period,
+          backup.teamMembers,
+          expensesByPeriod.get(period.id) || [],
+          mealsByPeriod.get(period.id) || [],
+          backup.periodMemberBalances,
+          backup.appSettings
+        )
       );
     }
 
@@ -347,12 +387,20 @@
     if (!data || typeof data !== "object" || data.app !== "MesserHisab") {
       throw new Error("সার্ভার থেকে সঠিক ডেটা ফরম্যাট পাওয়া যায়নি।");
     }
+    const rawOwner = data.messOwner && typeof data.messOwner === "object" ? data.messOwner : {};
     return {
       app: data.app,
       schemaVersion: Number(data.schemaVersion || 1),
       exportedAt: Number(data.exportedAt || Date.now()),
       userProfile: data.userProfile || null,
       appSettings: data.appSettings || null,
+      messOwner: {
+        memberId: rawOwner.memberId != null && rawOwner.memberId !== "" ? Number(rawOwner.memberId) : null,
+        memberName: String(rawOwner.memberName || ""),
+        upiId: String(rawOwner.upiId || ""),
+        mobileNumber: String(rawOwner.mobileNumber || ""),
+        updatedAt: Number(rawOwner.updatedAt || 0),
+      },
       teamMembers: (data.teamMembers || []).map((m) => ({
         id: Number(m.id),
         name: String(m.name || "Unnamed"),
@@ -367,6 +415,15 @@
         endDate: Number(p.endDate || 0),
         createdAt: Number(p.createdAt || 0),
       })),
+      periodMemberBalances: Array.isArray(data.periodMemberBalances)
+        ? data.periodMemberBalances.map((b) => ({
+            id: Number(b.id || 0),
+            periodId: Number(b.periodId),
+            memberId: Number(b.memberId),
+            initialBalance: parseMoney(b.initialBalance),
+            updatedAt: Number(b.updatedAt || 0),
+          }))
+        : [],
       marketExpenses: (data.marketExpenses || []).map((e) => ({
         id: Number(e.id),
         periodId: Number(e.periodId),
@@ -484,7 +541,7 @@
     const activePeriod = computed.sortedPeriods.find((p) => p.id === state.selectedPeriodId) || computed.sortedPeriods[0] || null;
     const activeSummary = activePeriod
       ? computed.summariesByPeriod.get(activePeriod.id)
-      : calculatePeriodSummary(null, backup.teamMembers, [], []);
+      : calculatePeriodSummary(null, backup.teamMembers, [], [], backup.periodMemberBalances, backup.appSettings);
     const activeExpenses = activePeriod ? computed.expensesByPeriod.get(activePeriod.id) || [] : [];
     const activeMeals = activePeriod ? computed.mealsByPeriod.get(activePeriod.id) || [] : [];
     return { backup, computed, activePeriod, activeSummary, activeExpenses, activeMeals };
@@ -560,8 +617,11 @@
     } else {
       dom.teamMembersList.innerHTML = list.map((member) => {
         const row = rowsMap.get(member.id);
+        const periodInit = row
+          ? row.initialBalance
+          : getPeriodInitialBalance(activePeriod?.id, member, backup.periodMemberBalances, backup.appSettings);
         const mealsCount = row ? row.totalMeals : 0;
-        const depositText = row ? formatCompactRupee(row.totalDeposit) : formatCompactRupee(member.initialBalance);
+        const depositText = row ? formatCompactRupee(row.totalDeposit) : formatCompactRupee(periodInit);
         const cls = row ? (row.isGet ? "get" : row.isPay ? "pay" : "settled") : "settled";
         const bal = row ? formatSignedBalance(row.displayDue) : "₹0.00 (Settled)";
         return `
@@ -572,7 +632,7 @@
                 <span class="member-name">${escapeHtml(member.name)}</span>
                 ${member.isActive ? "" : `<span class="inactive-tag">· Inactive</span>`}
               </div>
-              <div class="member-meta">জমা: ${escapeHtml(depositText)} · Initial: ${escapeHtml(formatCompactRupee(member.initialBalance))}</div>
+              <div class="member-meta">মোট জমা: ${escapeHtml(depositText)} · Initial (${escapeHtml(activePeriod?.periodName || "Period")}): ${escapeHtml(formatCompactRupee(periodInit))}</div>
             </div>
             <div class="member-right">
               <span class="balance-text ${cls}">${escapeHtml(bal)}</span>
@@ -761,7 +821,7 @@
     dom.billMealRate.textContent = formatRupee(activeSummary.mealRateDisplay);
 
     if (activeSummary.rows.length === 0) {
-      dom.billTableBody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:24px;">কোনো সদস্যের তথ্য নেই</td></tr>`;
+      dom.billTableBody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:24px;">কোনো সদস্যের তথ্য নেই</td></tr>`;
       dom.billTableFoot.innerHTML = "";
       dom.billFooterSummary.textContent = "";
       return;
@@ -772,8 +832,9 @@
       return `
         <tr data-bill-member-id="${row.member.id}">
           <td class="col-name">${escapeHtml(row.member.name)}</td>
+          <td class="col-num">${escapeHtml(formatCompactRupee(row.initialBalance))}</td>
+          <td class="col-num">${escapeHtml(formatCompactRupee(row.marketPayments))}</td>
           <td class="col-meal">${row.totalMeals}</td>
-          <td class="col-num">${escapeHtml(formatCompactRupee(row.totalDeposit))}</td>
           <td class="col-num">${escapeHtml(formatRupee(row.displayMealCost))}</td>
           <td class="col-due ${cls}">${escapeHtml(formatSignedBalance(row.displayDue))}</td>
         </tr>
@@ -790,8 +851,9 @@
     dom.billTableFoot.innerHTML = `
       <tr>
         <td class="col-name">Total</td>
-        <td class="col-meal">${activeSummary.totalMeals}</td>
+        <td class="col-num">—</td>
         <td class="col-num">${escapeHtml(formatCompactRupee(activeSummary.totalDeposits))}</td>
+        <td class="col-meal">${activeSummary.totalMeals}</td>
         <td class="col-num">${escapeHtml(formatRupee(activeSummary.totalMealCostDisplay))}</td>
         <td class="col-due">${escapeHtml(formatIndianNumber(Math.abs(activeSummary.netBalanceDisplay), 2))}</td>
       </tr>
@@ -807,6 +869,18 @@
   function renderInfoView(ctx) {
     const { backup } = ctx;
     const profile = backup.userProfile;
+    const owner = backup.messOwner || {};
+    const ownerMember = owner.memberId ? backup.teamMembers.find((m) => m.id === owner.memberId) : null;
+    const ownerName = owner.memberName || ownerMember?.name || "নির্ধারিত নয় (Not Set)";
+
+    if (dom.infoOwnerBody) {
+      dom.infoOwnerBody.innerHTML = `
+        <div class="kv-row"><span class="kv-label">মেস মালিক (Mess Owner)</span><span class="kv-val">${escapeHtml(ownerName)}</span></div>
+        <div class="kv-row"><span class="kv-label">UPI ID</span><span class="kv-val tabular-nums">${escapeHtml(owner.upiId || "Admin সেটিংস থেকে যোগ করুন")}</span></div>
+        <div class="kv-row"><span class="kv-label">Mobile Number</span><span class="kv-val tabular-nums">${escapeHtml(owner.mobileNumber || "-")}</span></div>
+      `;
+    }
+
     dom.infoProfileBody.innerHTML = `
       <div class="kv-row"><span class="kv-label">Manager Name</span><span class="kv-val">${escapeHtml(profile?.name || "-")}</span></div>
       <div class="kv-row"><span class="kv-label">Mobile Number</span><span class="kv-val tabular-nums">${escapeHtml(profile?.mobileNumber || "-")}</span></div>
@@ -906,6 +980,128 @@
     );
   }
 
+  function openPaymentModal() {
+    if (!state.backup) return;
+    const { backup, activePeriod, activeSummary } = getContext();
+    const owner = backup.messOwner || {};
+    const ownerMember = owner.memberId ? backup.teamMembers.find((m) => m.id === owner.memberId) : null;
+    const ownerName = owner.memberName || ownerMember?.name || "মেস মালিক";
+
+    dom.paymentModalPeriod.textContent = activePeriod ? activePeriod.periodName : "";
+
+    if (!owner.upiId) {
+      dom.paymentOwnerSummary.innerHTML = `
+        <div class="payment-warning-note">
+          মেস মালিকের UPI ID এখনও সেট করা হয়নি। Admin Panel → Settings থেকে মেস মালিক ও UPI ID সেট করুন।
+        </div>
+      `;
+    } else {
+      dom.paymentOwnerSummary.innerHTML = `
+        <div class="info-kv-list">
+          <div class="kv-row"><span class="kv-label">মেস মালিক (Pay To)</span><span class="kv-val">${escapeHtml(ownerName)}</span></div>
+          <div class="kv-row"><span class="kv-label">UPI ID</span><span class="kv-val tabular-nums">${escapeHtml(owner.upiId)}</span></div>
+          ${owner.mobileNumber ? `<div class="kv-row"><span class="kv-label">মোবাইল নম্বর</span><span class="kv-val tabular-nums">${escapeHtml(owner.mobileNumber)}</span></div>` : ""}
+        </div>
+      `;
+    }
+
+    const selectableRows = activeSummary.rows.length > 0
+      ? activeSummary.rows
+      : backup.teamMembers.map((m) => ({ member: m, totalDeposit: 0, displayMealCost: 0, displayDue: 0, isPay: false, isGet: false }));
+
+    dom.paymentMemberSelect.innerHTML = `<option value="">-- আপনার নাম নির্বাচন করুন --</option>` +
+      selectableRows.map((r) => `<option value="${r.member.id}">${escapeHtml(r.member.name)}</option>`).join("");
+
+    dom.paymentMemberStatusBox.classList.add("hidden");
+    dom.paymentMemberStatusBox.innerHTML = "";
+    dom.paymentActionButtons.classList.add("hidden");
+    dom.paymentActionButtons.innerHTML = "";
+    dom.paymentModalBackdrop.classList.remove("hidden");
+  }
+
+  function closePaymentModal() {
+    dom.paymentModalBackdrop.classList.add("hidden");
+  }
+
+  function renderPaymentSelection() {
+    if (!state.backup) return;
+    const memberId = Number(dom.paymentMemberSelect.value);
+    if (!memberId) {
+      dom.paymentMemberStatusBox.classList.add("hidden");
+      dom.paymentActionButtons.classList.add("hidden");
+      return;
+    }
+
+    const { backup, activePeriod, activeSummary } = getContext();
+    const row = activeSummary.rows.find((r) => r.member.id === memberId) || {
+      member: backup.teamMembers.find((m) => m.id === memberId),
+      totalDeposit: 0,
+      displayMealCost: 0,
+      displayDue: 0,
+      isPay: false,
+      isGet: false,
+    };
+
+    const dueCls = row.isGet ? "due-text-get" : row.isPay ? "due-text-pay" : "due-text-settled";
+    dom.paymentMemberStatusBox.innerHTML = `
+      <div class="info-kv-list">
+        <div class="kv-row"><span class="kv-label">সদস্য</span><span class="kv-val">${escapeHtml(row.member?.name || "")}</span></div>
+        <div class="kv-row"><span class="kv-label">মোট জমা</span><span class="kv-val tabular-nums">${escapeHtml(formatRupee(row.totalDeposit))}</span></div>
+        <div class="kv-row"><span class="kv-label">মিল খরচ</span><span class="kv-val tabular-nums">${escapeHtml(formatRupee(row.displayMealCost))}</span></div>
+        <div class="kv-row"><span class="kv-label">বর্তমান হিসাব</span><span class="kv-val ${dueCls} tabular-nums">${escapeHtml(formatSignedBalance(row.displayDue))}</span></div>
+      </div>
+    `;
+    dom.paymentMemberStatusBox.classList.remove("hidden");
+
+    const owner = backup.messOwner || {};
+    const ownerMember = owner.memberId ? backup.teamMembers.find((m) => m.id === owner.memberId) : null;
+    const ownerName = owner.memberName || ownerMember?.name || "Mess Owner";
+    const upiId = (owner.upiId || "").trim();
+
+    if (!upiId) {
+      dom.paymentActionButtons.innerHTML = `
+        <div class="payment-warning-note">UPI ID সেট করা নেই বলে পেমেন্ট বাটন চালু করা যাচ্ছে না।</div>
+      `;
+      dom.paymentActionButtons.classList.remove("hidden");
+      return;
+    }
+
+    const hasDue = row.displayDue > 0.004;
+    const roundedDue = hasDue ? Math.max(1, Math.round(row.displayDue)) : 0;
+    const sym = state.currencySymbol || "₹";
+
+    dom.paymentActionButtons.innerHTML = `
+      ${hasDue ? `<button type="button" id="payDueUpiBtn" class="pay-due-btn">Pay Due (${escapeHtml(sym)}${roundedDue})</button>` : ""}
+      <button type="button" id="payAdvanceUpiBtn" class="pay-advance-btn">Pay Advance</button>
+    `;
+    dom.paymentActionButtons.classList.remove("hidden");
+
+    const triggerUpiPayment = (amountOrNull, label) => {
+      const periodLabel = activePeriod ? activePeriod.periodName : "Mess";
+      const note = `${row.member?.name || "Member"} ${label} - ${periodLabel}`;
+      let upiUrl = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(ownerName)}&cu=INR&tn=${encodeURIComponent(note)}`;
+      if (amountOrNull !== null) {
+        upiUrl += `&am=${encodeURIComponent(String(amountOrNull))}`;
+      }
+
+      closePaymentModal();
+      switchTab("home");
+      showStatus(
+        "info",
+        `UPI অ্যাপ ওপেন করা হচ্ছে (${upiId})। পেমেন্ট হয়ে গেলে অপেক্ষা করুন, মেস মালিক (${ownerName}) কিছুক্ষণের মধ্যেই আপডেট করে দেবেন।`,
+        10000
+      );
+      window.location.href = upiUrl;
+    };
+
+    document.getElementById("payDueUpiBtn")?.addEventListener("click", () => {
+      triggerUpiPayment(roundedDue, "Mess Due");
+    });
+    document.getElementById("payAdvanceUpiBtn")?.addEventListener("click", () => {
+      triggerUpiPayment(null, "Mess Advance");
+    });
+  }
+
   function switchTab(tab) {
     state.activeTab = tab;
     document.querySelectorAll(".tab-view").forEach((el) => {
@@ -938,6 +1134,15 @@
   dom.infoRefreshBtn?.addEventListener("click", () => fetchLiveData(true));
   dom.openDepositsFromHomeBtn?.addEventListener("click", openDepositsModal);
   dom.openDepositsFromExpBtn?.addEventListener("click", openDepositsModal);
+  dom.openPaymentHeaderBtn?.addEventListener("click", openPaymentModal);
+  dom.openPaymentHomeBtn?.addEventListener("click", openPaymentModal);
+  dom.openPaymentInfoBtn?.addEventListener("click", openPaymentModal);
+  dom.paymentModalCloseBtn?.addEventListener("click", closePaymentModal);
+  dom.paymentModalCancelBtn?.addEventListener("click", closePaymentModal);
+  dom.paymentModalBackdrop?.addEventListener("click", (e) => {
+    if (e.target === dom.paymentModalBackdrop) closePaymentModal();
+  });
+  dom.paymentMemberSelect?.addEventListener("change", renderPaymentSelection);
   dom.printBillBtn?.addEventListener("click", () => window.print());
   dom.modalCloseBtn?.addEventListener("click", closeModal);
   dom.modalOkBtn?.addEventListener("click", closeModal);

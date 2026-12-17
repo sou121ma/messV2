@@ -3,6 +3,7 @@ import {
   Calculator,
   CalendarDays,
   Home,
+  IndianRupee,
   Info,
   Lock,
   Moon,
@@ -24,6 +25,7 @@ import {
   formatRupee,
   formatSignedBalance,
   getBengaliGreeting,
+  getPeriodInitialBalance,
   type MemberPeriodRow,
   type MesserHisabData,
 } from '../types/mess';
@@ -61,9 +63,18 @@ export const PublicView: React.FC<PublicViewProps> = ({
   const [expenseMemberFilter, setExpenseMemberFilter] = useState<string>('all');
   const [selectedMemberRow, setSelectedMemberRow] = useState<MemberPeriodRow | null>(null);
   const [showDepositsModal, setShowDepositsModal] = useState(false);
+  const [showPaymentModal, setShowPaymentModal] = useState(false);
+  const [paymentSelectedMemberId, setPaymentSelectedMemberId] = useState<string>('');
   const [refreshBanner, setRefreshBanner] = useState<string | null>(null);
 
   const sym = data.appSettings.currencySymbol || '₹';
+
+  const ownerName = useMemo(() => {
+    const ownerMember = data.messOwner.memberId
+      ? data.teamMembers.find((m) => m.id === data.messOwner.memberId)
+      : null;
+    return data.messOwner.memberName || ownerMember?.name || '';
+  }, [data.messOwner, data.teamMembers]);
 
   const effectivePeriodId = useMemo(() => {
     if (selectedPeriodId && sortedPeriods.some((p) => p.id === selectedPeriodId)) {
@@ -258,6 +269,17 @@ export const PublicView: React.FC<PublicViewProps> = ({
             <div className="flex items-center gap-2 shrink-0">
               <button
                 type="button"
+                onClick={() => {
+                  setPaymentSelectedMemberId('');
+                  setShowPaymentModal(true);
+                }}
+                className="h-9 px-3 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap transition-colors"
+              >
+                <IndianRupee className="w-3.5 h-3.5" />
+                <span>পেমেন্ট</span>
+              </button>
+              <button
+                type="button"
                 onClick={onToggleTheme}
                 aria-label="Toggle Light or Dark Theme"
                 className="w-9 h-9 rounded-lg border border-white/20 bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors"
@@ -367,14 +389,27 @@ export const PublicView: React.FC<PublicViewProps> = ({
                       মোট {activeMemberCount} জন সক্রিয় সদস্য · বিস্তারিত দেখতে সদস্যের নামে ক্লিক করুন
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={() => setShowDepositsModal(true)}
-                    className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
-                  >
-                    <Wallet className="w-3.5 h-3.5" />
-                    <span>কে কত জমা দিয়েছে</span>
-                  </button>
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPaymentSelectedMemberId('');
+                        setShowPaymentModal(true);
+                      }}
+                      className="px-3.5 py-2 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-xs font-semibold hover:opacity-95 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <IndianRupee className="w-3.5 h-3.5" />
+                      <span>পেমেন্ট (UPI Pay)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setShowDepositsModal(true)}
+                      className="px-3.5 py-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-[#111827] text-xs font-semibold text-slate-800 dark:text-slate-100 hover:bg-slate-50 dark:hover:bg-slate-800 flex items-center gap-1.5 whitespace-nowrap"
+                    >
+                      <Wallet className="w-3.5 h-3.5" />
+                      <span>কে কত জমা দিয়েছে</span>
+                    </button>
+                  </div>
                 </div>
 
                 {data.teamMembers.length >= 4 && (
@@ -393,6 +428,8 @@ export const PublicView: React.FC<PublicViewProps> = ({
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
                   {filteredMembers.map((member) => {
                     const row = rowsByMemberId.get(member.id);
+                    const initBal = row?.initialBalance ?? getPeriodInitialBalance(data, effectivePeriodId, member);
+                    const isOwner = data.messOwner.memberId === member.id;
                     const dueColor = row?.isGet
                       ? 'text-emerald-700 dark:text-emerald-400'
                       : row?.isPay
@@ -414,13 +451,16 @@ export const PublicView: React.FC<PublicViewProps> = ({
                         <div className="flex-1 min-w-0">
                           <div className="text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
                             {member.name}
+                            {isOwner && (
+                              <span className="text-xs font-semibold text-blue-600 dark:text-blue-400"> · মেস মালিক</span>
+                            )}
                             {!member.isActive && (
                               <span className="text-xs font-normal text-slate-500"> · Inactive</span>
                             )}
                           </div>
                           <div className="text-xs text-slate-500 dark:text-slate-400 tabular-nums mt-0.5">
-                            জমা: {formatCompactRupee(row?.totalDeposit ?? member.initialBalance, sym)} · Initial:{' '}
-                            {formatCompactRupee(member.initialBalance, sym)}
+                            জমা: {formatCompactRupee(row?.totalDeposit ?? initBal, sym)} · Initial:{' '}
+                            {formatCompactRupee(initBal, sym)}
                           </div>
                         </div>
                         <div className="text-right shrink-0">
@@ -764,6 +804,39 @@ export const PublicView: React.FC<PublicViewProps> = ({
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
               <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
                 <h2 className="text-base font-bold mb-3 flex items-center gap-2">
+                  <IndianRupee className="w-4 h-4 text-blue-600" />
+                  <span>মেস মালিক ও পেমেন্ট (Mess Owner UPI)</span>
+                </h2>
+                <dl className="divide-y divide-slate-100 dark:divide-slate-800 text-sm">
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-slate-500">মেস মালিক (Mess Owner)</dt>
+                    <dd className="font-semibold">{ownerName || 'নির্ধারিত নয় (Not Set)'}</dd>
+                  </div>
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-slate-500">UPI ID</dt>
+                    <dd className="font-semibold tabular-nums font-mono text-xs">
+                      {data.messOwner.upiId || 'Admin সেটিংস থেকে যোগ করুন'}
+                    </dd>
+                  </div>
+                  <div className="py-2.5 flex justify-between gap-3">
+                    <dt className="text-slate-500">Mobile Number</dt>
+                    <dd className="font-semibold tabular-nums">{data.messOwner.mobileNumber || '-'}</dd>
+                  </div>
+                </dl>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setPaymentSelectedMemberId('');
+                    setShowPaymentModal(true);
+                  }}
+                  className="mt-4 w-full py-2.5 px-4 rounded-lg bg-[#0D244F] dark:bg-[#2563EB] text-white text-sm font-semibold hover:opacity-95 transition-opacity"
+                >
+                  পেমেন্ট করুন (Pay Due / Advance)
+                </button>
+              </div>
+
+              <div className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-xl p-5">
+                <h2 className="text-base font-bold mb-3 flex items-center gap-2">
                   <Users className="w-4 h-4 text-blue-600" />
                   <span>Mess Manager Profile (প্রোফাইল)</span>
                 </h2>
@@ -976,6 +1049,176 @@ export const PublicView: React.FC<PublicViewProps> = ({
           </div>
         </div>
       )}
+
+      {/* UPI Payment Modal */}
+      {showPaymentModal && (() => {
+        const upiId = data.messOwner.upiId.trim();
+        const payOwnerName = ownerName || 'মেস মালিক';
+        const selectableRows: MemberPeriodRow[] =
+          activeSummary.rows.length > 0
+            ? activeSummary.rows
+            : data.teamMembers.map((m) => ({
+                member: m,
+                totalMeals: 0,
+                breakfastMeals: 0,
+                lunchMeals: 0,
+                dinnerMeals: 0,
+                initialBalance: 0,
+                marketPayments: 0,
+                totalDeposit: 0,
+                displayMealCost: 0,
+                displayDue: 0,
+                isGet: false,
+                isPay: false,
+                isSettled: true,
+                memberExpenses: [],
+              }));
+        const selectedPayRow = paymentSelectedMemberId
+          ? selectableRows.find((r) => String(r.member.id) === paymentSelectedMemberId) || null
+          : null;
+        const hasDue = selectedPayRow ? selectedPayRow.displayDue > 0.004 : false;
+        const roundedDue = hasDue && selectedPayRow ? Math.max(1, Math.round(selectedPayRow.displayDue)) : 0;
+
+        const handleTriggerUpi = (amountOrNull: number | null, label: string) => {
+          if (!selectedPayRow || !upiId) return;
+          const periodLabel = activeSummary.period?.periodName || 'Mess';
+          const note = `${selectedPayRow.member.name} ${label} - ${periodLabel}`;
+          let upiUrl = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(payOwnerName)}&cu=INR&tn=${encodeURIComponent(note)}`;
+          if (amountOrNull !== null) {
+            upiUrl += `&am=${encodeURIComponent(String(amountOrNull))}`;
+          }
+          setShowPaymentModal(false);
+          setActiveTab('home');
+          setRefreshBanner(
+            `UPI অ্যাপ ওপেন করা হচ্ছে (${upiId})। পেমেন্ট হয়ে গেলে অপেক্ষা করুন, মেস মালিক (${payOwnerName}) কিছুক্ষণের মধ্যেই আপডেট করে দেবেন।`
+          );
+          window.setTimeout(() => setRefreshBanner(null), 9000);
+          window.location.href = upiUrl;
+        };
+
+        return (
+          <div
+            className="fixed inset-0 bg-slate-950/60 z-50 flex items-center justify-center p-4 no-print"
+            onClick={() => setShowPaymentModal(false)}
+          >
+            <div
+              className="bg-white dark:bg-[#111827] border border-slate-200 dark:border-slate-800 rounded-2xl max-w-md w-full overflow-hidden"
+              onClick={(e) => e.stopPropagation()}
+            >
+              <div className="px-5 py-4 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between">
+                <div>
+                  <h3 className="text-base font-bold">মেস পেমেন্ট (UPI Payment)</h3>
+                  <p className="text-xs text-slate-500">{activeSummary.period?.periodName}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowPaymentModal(false)}
+                  className="w-8 h-8 rounded-lg border border-slate-200 dark:border-slate-700 flex items-center justify-center"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              <div className="p-5 space-y-4">
+                <div className="p-3.5 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-200 dark:border-amber-800/60 text-xs text-amber-900 dark:text-amber-200 leading-relaxed">
+                  <strong>নির্দেশনা (Instructions):</strong> পেমেন্ট হয়ে গেলে অপেক্ষা করুন, মেস মালিক কিছুক্ষণের মধ্যেই আপনার হিসাব আপডেট করে দেবেন।
+                </div>
+
+                {!upiId ? (
+                  <div className="p-3.5 rounded-xl bg-red-50 dark:bg-red-950/40 border border-red-200 dark:border-red-800/60 text-xs font-semibold text-red-700 dark:text-red-300">
+                    মেস মালিকের UPI ID এখনও সেট করা হয়নি। Admin Panel → Settings থেকে মেস মালিক ও UPI ID সেট করুন।
+                  </div>
+                ) : (
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-1.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">মেস মালিক (Pay To)</span>
+                      <span className="font-bold">{payOwnerName}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-slate-500">UPI ID</span>
+                      <span className="font-mono font-semibold tabular-nums">{upiId}</span>
+                    </div>
+                    {data.messOwner.mobileNumber && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-slate-500">মোবাইল নম্বর</span>
+                        <span className="font-semibold tabular-nums">{data.messOwner.mobileNumber}</span>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                <div>
+                  <label className="block text-xs font-semibold text-slate-600 dark:text-slate-400 mb-1.5">
+                    আপনার নাম নির্বাচন করুন (Select Member)
+                  </label>
+                  <select
+                    value={paymentSelectedMemberId}
+                    onChange={(e) => setPaymentSelectedMemberId(e.target.value)}
+                    className="w-full h-10 px-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 text-sm"
+                  >
+                    <option value="">-- আপনার নাম নির্বাচন করুন --</option>
+                    {selectableRows.map((r) => (
+                      <option key={r.member.id} value={String(r.member.id)}>
+                        {r.member.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {selectedPayRow && (
+                  <div className="p-3.5 rounded-xl bg-slate-50 dark:bg-slate-800/50 border border-slate-200 dark:border-slate-700 text-xs space-y-2">
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">মোট জমা</span>
+                      <span className="font-semibold tabular-nums">{formatRupee(selectedPayRow.totalDeposit, sym)}</span>
+                    </div>
+                    <div className="flex justify-between">
+                      <span className="text-slate-500">মিল খরচ</span>
+                      <span className="font-semibold tabular-nums">{formatRupee(selectedPayRow.displayMealCost, sym)}</span>
+                    </div>
+                    <div className="flex justify-between pt-1.5 border-t border-slate-200 dark:border-slate-700">
+                      <span className="font-semibold">বর্তমান হিসাব</span>
+                      <span
+                        className={`font-bold tabular-nums ${
+                          selectedPayRow.isGet
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : selectedPayRow.isPay
+                              ? 'text-red-600 dark:text-red-400'
+                              : 'text-slate-500'
+                        }`}
+                      >
+                        {formatSignedBalance(selectedPayRow.displayDue, sym)}
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {selectedPayRow && upiId && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 pt-1">
+                    {hasDue && (
+                      <button
+                        type="button"
+                        onClick={() => handleTriggerUpi(roundedDue, 'Mess Due')}
+                        className="py-2.5 px-4 rounded-xl bg-red-600 hover:bg-red-700 text-white text-sm font-bold tabular-nums"
+                      >
+                        Pay Due ({sym}{roundedDue})
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => handleTriggerUpi(null, 'Mess Advance')}
+                      className={`py-2.5 px-4 rounded-xl bg-[#0D244F] dark:bg-[#2563EB] hover:opacity-95 text-white text-sm font-bold ${
+                        hasDue ? '' : 'sm:col-span-2'
+                      }`}
+                    >
+                      Pay Advance
+                    </button>
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };

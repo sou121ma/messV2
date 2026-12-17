@@ -220,7 +220,7 @@ $adminUser = getLoggedInAdminUsername() ?? '';
             <div class="panel-header">
               <div>
                 <h2 class="panel-title">সদস্য তালিকা (Team Members)</h2>
-                <p class="panel-sub">নতুন সদস্য যোগ, Initial Balance ও Active/Inactive পরিবর্তন করুন</p>
+                <p class="panel-sub">নতুন সদস্য যোগ, নির্বাচিত Period-এর Initial Balance ও Active/Inactive পরিবর্তন করুন</p>
               </div>
               <button type="button" class="btn btn-primary" id="openNewMemberModalBtn">+ নতুন সদস্য</button>
             </div>
@@ -229,7 +229,7 @@ $adminUser = getLoggedInAdminUsername() ?? '';
                 <thead>
                   <tr>
                     <th>নাম</th>
-                    <th class="num">Initial Balance</th>
+                    <th class="num" id="membersPeriodInitCol">Initial Balance (Period)</th>
                     <th>স্ট্যাটাস</th>
                     <th class="actions-col">অ্যাকশন</th>
                   </tr>
@@ -310,6 +310,27 @@ $adminUser = getLoggedInAdminUsername() ?? '';
                   <button type="button" class="btn btn-outline btn-sm" id="regenerateTokenBtn">নতুন Token তৈরি করুন</button>
                 </div>
               </div>
+            </article>
+
+            <!-- Mess Owner & UPI Payment Config -->
+            <article class="panel-card">
+              <h2 class="panel-title">মেস মালিক ও UPI পেমেন্ট সেটিংস</h2>
+              <p class="panel-sub">সদস্যদের Advance ও Due টাকা গ্রহণ করার জন্য একজন সদস্যকে মেস মালিক (Mess Owner) হিসেবে নির্ধারণ করুন এবং তার UPI ID ও মোবাইল নম্বর দিন।</p>
+              <form id="messOwnerForm" class="stack-form" style="margin-top:12px;">
+                <div class="form-group">
+                  <label for="ownerMemberSelect">মেস মালিক নির্বাচন করুন (Mess Owner)</label>
+                  <select id="ownerMemberSelect"></select>
+                </div>
+                <div class="form-group">
+                  <label for="ownerUpiInput">মেস মালিকের UPI ID</label>
+                  <input type="text" id="ownerUpiInput" placeholder="যেমন: soumajit@okaxis বা 7585081578@ybl" />
+                </div>
+                <div class="form-group">
+                  <label for="ownerMobileInput">মেস মালিকের মোবাইল নম্বর</label>
+                  <input type="text" id="ownerMobileInput" placeholder="যেমন: 7585081578" />
+                </div>
+                <button type="submit" class="btn btn-primary btn-sm">মেস মালিক ও UPI সেভ করুন</button>
+              </form>
             </article>
 
             <!-- User Profile & App Settings -->
@@ -403,7 +424,7 @@ $adminUser = getLoggedInAdminUsername() ?? '';
     </div>
   </div>
 
-  <script src="admin.js?v=2.0.0" defer></script>
+  <script src="admin.js?v=2.1.0" defer></script>
 <?php endif; ?>
 </body>
 </html>

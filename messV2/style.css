@@ -256,6 +256,33 @@ html.dark .icon-moon { display: none; }
   display: none;
 }
 
+.pay-header-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 38px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(255, 255, 255, 0.3);
+  background: #2563EB;
+  color: #FFFFFF;
+  font-size: 0.82rem;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: opacity 0.15s ease;
+}
+
+.pay-header-btn:hover { opacity: 0.92; }
+.pay-header-btn svg { width: 16px; height: 16px; }
+
+.section-btn-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
 @keyframes spin {
   to { transform: rotate(360deg); }
 }
@@ -1213,6 +1240,108 @@ html.dark .icon-moon { display: none; }
   border-top: 1px solid var(--divider);
   display: flex;
   justify-content: flex-end;
+}
+
+/* UPI Payment Modal */
+.payment-instructions-box {
+  background: var(--ice-blue);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 0.84rem;
+}
+
+.payment-instructions-box strong {
+  display: block;
+  color: var(--accent-blue);
+  margin-bottom: 4px;
+}
+
+.payment-instructions-box p {
+  margin: 0;
+  color: var(--text-primary);
+  line-height: 1.55;
+}
+
+.payment-owner-card {
+  background: var(--surface-subtle);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+  font-size: 0.84rem;
+}
+
+.payment-field-group {
+  margin-bottom: 14px;
+}
+
+.payment-field-label {
+  display: block;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text-secondary);
+  margin-bottom: 6px;
+}
+
+.payment-member-status {
+  background: var(--surface-subtle);
+  border: 1px solid var(--outline);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  margin-bottom: 14px;
+}
+
+.payment-action-buttons {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 10px;
+}
+
+.pay-due-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--pay-red);
+  color: #FFFFFF;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.pay-due-btn:hover { opacity: 0.92; }
+
+.pay-advance-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 12px 16px;
+  border-radius: var(--radius-sm);
+  border: none;
+  background: var(--navy-primary);
+  color: #FFFFFF;
+  font-size: 0.94rem;
+  font-weight: 700;
+  cursor: pointer;
+  transition: opacity 0.15s ease;
+}
+
+.pay-advance-btn:hover { opacity: 0.92; }
+
+.payment-warning-note {
+  background: var(--amber-bg);
+  color: var(--amber);
+  padding: 10px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 0.82rem;
+  font-weight: 600;
 }
 
 /* Responsive Desktop Layout */

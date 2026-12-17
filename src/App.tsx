@@ -8,7 +8,7 @@ import { normalizeMesserHisabJson, type MesserHisabData } from './types/mess';
 
 type WorkspaceMode = 'public' | 'admin' | 'files';
 
-const STORAGE_KEY = 'messerhisab_v2_preview_state_v1';
+const STORAGE_KEY = 'messerhisab_v2_preview_state_v2';
 const THEME_KEY = 'messerhisab_v2_theme';
 
 function loadInitialData(): MesserHisabData {
